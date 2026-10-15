@@ -144,15 +144,15 @@ export default function Live() {
       </div>
 
       {isMock && recording && (
-        <div className="hint" style={{ marginBottom: 8 }}>
-          🎭 模拟面试「{live.scenarioTitle || scenario?.title || ""}」 · AI 面试官按题目逐题提问，你语音作答，答完点「下一题」
+        <div className="mock-banner">
+          模拟面试「<b>{live.scenarioTitle || scenario?.title || ""}</b>」 · AI 面试官按题目逐题提问，你语音作答，答完点「下一题」
         </div>
       )}
 
       {live.error && <div className="err">{live.error}</div>}
       {live.needUpgrade && (
-        <div className="card" style={{ borderColor: "var(--amber)", marginBottom: 12, display: "flex", gap: 12, alignItems: "center" }}>
-          <span>⚠️ {live.needUpgrade}</span>
+        <div className="card" style={{ borderColor: "rgba(244,183,64,0.5)", marginBottom: 12, display: "flex", gap: 12, alignItems: "center" }}>
+          <span>{live.needUpgrade}</span>
           <button onClick={() => nav("/billing")}>去升级</button>
         </div>
       )}
@@ -190,8 +190,8 @@ export default function Live() {
                     const state = i + 1 < live.qIndex || live.qDone ? "done" : i + 1 === live.qIndex ? "cur" : "todo";
                     return (
                       <div key={i} className="list-item" style={{ padding: "8px 0", opacity: state === "todo" ? 0.55 : 1 }}>
-                        <span className="hint" style={{ width: 34, flexShrink: 0 }}>
-                          {state === "done" ? "✅" : state === "cur" ? "🔵" : "⬜"} {i + 1}
+                        <span style={{ width: 40, flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 7 }}>
+                          <i className={`qdot ${state}`} />{i + 1}
                         </span>
                         <span style={{ fontSize: "0.88rem" }}>{q}</span>
                       </div>
@@ -215,7 +215,7 @@ export default function Live() {
                   {a.done && a.rag_refs.length > 0 && (
                     <div className="refs">
                       {a.rag_refs.map((r, i) => (
-                        <span key={i}>📚 {r.heading || r.document || "知识库"}</span>
+                        <span key={i}>{r.heading || r.document || "知识库"}</span>
                       ))}
                     </div>
                   )}

@@ -99,9 +99,9 @@ async def generate_report(db: AsyncSession, llm: LLMService, user_id: str, inter
 
 
 async def _get_report_model() -> str:
-    from ..config import get_settings
+    from . import dbconfig
 
-    return get_settings().report_model
+    return dbconfig.report_model()
 
 
 def format_transcript(utts: list[Utterance]) -> str:
@@ -115,24 +115,22 @@ def format_transcript(utts: list[Utterance]) -> str:
 
 async def retrieve_for_report(llm: LLMService, questions: list[str]) -> tuple[str, list[dict]]:
     """对报告内关键问题做检索，返回（上下文文本, 引用列表）。"""
-    from ..config import get_settings
     from ..db import SessionFactory
     from ..models import KbChunk
-    from .rag import Retriever
+    from . import dbconfig
+    from .rag import Retriever, smart_search
 
     if not questions:
         return "", []
-    s = get_settings()
     context_parts: list[str] = []
     refs: list[dict] = []
     seen_ids: set[int] = set()
 
     async with SessionFactory() as db:
-        rows = (
-            await db.execute(
-                select(KbChunk).where(KbChunk.embed_model == Retriever.model_key())
-            )
-        ).scalars().all()
+        q = select(KbChunk)
+        if dbconfig.cfg("kb_retrieval_mode") != "llm":  # LLM 模式不依赖向量，取全部片段
+            q = q.where(KbChunk.embed_model == Retriever.model_key())
+        rows = (await db.execute(q)).scalars().all()
         # 文档名映射
         from ..models import KbDocument
 
@@ -144,7 +142,7 @@ async def retrieve_for_report(llm: LLMService, questions: list[str]) -> tuple[st
     n = 0
     for q in questions:
         try:
-            hits = await Retriever.search(llm, list(rows), q, top_k=s.rag_top_k, min_score=s.rag_min_score)
+            hits = await smart_search(llm, list(rows), q, top_k=dbconfig.cfg_num("rag_top_k"), min_score=dbconfig.cfg_num("rag_min_score"))
         except Exception:  # noqa: BLE001
             logger.exception("report rag search failed")
             hits = []

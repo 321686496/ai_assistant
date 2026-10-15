@@ -9,6 +9,7 @@ from ..db import get_db
 from ..deps import get_admin_user
 from ..models import Plan, Scenario, UsageLog, User
 from ..schemas import (
+    AdminConfigPut,
     AdminPlanActive,
     AdminPlanOut,
     AdminUserPatch,
@@ -16,8 +17,36 @@ from ..schemas import (
     ScenarioIn,
     ScenarioOut,
 )
+from ..services import dbconfig
+from .ws_interview import reset_llm
 
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(get_admin_user)])
+
+
+# ---------- 系统配置（DB 持久化，覆盖 .env 默认值） ----------
+@router.get("/configs")
+async def get_configs():
+    out = []
+    for c in dbconfig.CONFIG_KEYS:
+        v = dbconfig.cfg(c["key"])
+        # 数字型配置在 Settings 中是 int/float，回显一律转字符串，避免前端拿到 number
+        out.append({
+            "key": c["key"],
+            "label": c["label"],
+            "secret": c["secret"],
+            "is_set": bool(v),
+            "value": dbconfig.mask(v) if c["secret"] else ("" if v is None else str(v)),
+        })
+    return out
+
+
+@router.put("/configs")
+async def put_configs(body: AdminConfigPut):
+    # 防御：掩码值误传回时直接忽略（含 • 的值不可能来自用户输入的有效密钥）
+    values = {k: v for k, v in body.values.items() if "•" not in v}
+    changed = await dbconfig.set_many(values)
+    reset_llm()  # LLM 单例按新配置重建；ASR 在下一场面试生效
+    return {"ok": True, "changed": changed}
 
 
 @router.get("/users")

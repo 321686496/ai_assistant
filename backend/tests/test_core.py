@@ -113,7 +113,114 @@ def test_encode_decode_vector():
     assert abs(float(np.linalg.norm(arr)) - 1.0) < 1e-5
 
 
+@pytest.mark.asyncio
+async def test_llm_pick_parses_and_orders():
+    from app.services.rag import llm_pick
+
+    rows = [
+        _FakeRow(101, b"", heading="指针", content="指针是存放内存地址的变量"),
+        _FakeRow(102, b"", heading="闭包", content="闭包是函数与其词法环境的组合"),
+        _FakeRow(103, b"", heading="HTTP", content="HTTP 是超文本传输协议"),
+    ]
+
+    class _L:
+        async def chat(self, messages, model=None, temperature=0.7, max_tokens=1024, json_mode=False):
+            assert "闭包" in messages[0]["content"]
+            return "相关片段：2, 3"
+
+    hits = await llm_pick(_L(), rows, "什么是闭包", top_k=2)
+    assert [h["chunk_id"] for h in hits] == [102, 103]
+    assert hits[0]["score"] > hits[1]["score"]
+
+
+@pytest.mark.asyncio
+async def test_smart_search_mode_switch(monkeypatch):
+    from app.services import dbconfig
+    from app.services.rag import Retriever, encode_vector, smart_search
+
+    Retriever.invalidate()
+    rows = [
+        _FakeRow(1, encode_vector([1.0, 0.0]), content="a"),
+        _FakeRow(2, encode_vector([0.0, 1.0]), content="b"),
+    ]
+
+    class _L:
+        async def chat(self, messages, **kw):
+            return "1"
+        async def embed(self, texts):
+            return [[1.0, 0.0] for _ in texts]
+
+    monkeypatch.setattr(dbconfig, "_cache", {"kb_retrieval_mode": "llm"})
+    hits = await smart_search(_L(), rows, "q", top_k=1, min_score=0.3)
+    assert [h["chunk_id"] for h in hits] == [1]  # LLM 挑选路径
+
+    monkeypatch.setattr(dbconfig, "_cache", {"kb_retrieval_mode": "embedding"})
+    hits = await smart_search(_L(), rows, "q", top_k=1, min_score=0.3)
+    assert hits[0]["chunk_id"] == 1  # 向量检索路径（query 与第 1 块同向）
+    Retriever.invalidate()
+
+
 # ---------- 安全 ----------
+def test_asr_ws_endpoint_override(monkeypatch):
+    from dashscope.common import env as ds_env
+
+    from app.services import asr as asr_mod
+    from app.services import dbconfig
+
+    class _DS:
+        base_websocket_api_url = "wss://dashscope.aliyuncs.com/api-ws/v1/inference"
+
+    ds = _DS()
+
+    monkeypatch.setattr(dbconfig, "_cache", {"dashscope_base_url": "wss://gw.example.com/api-ws/v1/inference"})
+    asr_mod._apply_ws_endpoint(ds)
+    assert ds.base_websocket_api_url == "wss://gw.example.com/api-ws/v1/inference"
+
+    monkeypatch.setattr(dbconfig, "_cache", {})
+    asr_mod._apply_ws_endpoint(ds)
+    assert ds.base_websocket_api_url == ds_env.base_websocket_api_url  # 留空回落 SDK 默认
+
+    monkeypatch.setattr(dbconfig, "_cache", {"dashscope_base_url": "  "})
+    asr_mod._apply_ws_endpoint(ds)
+    assert ds.base_websocket_api_url == ds_env.base_websocket_api_url  # 空白等同留空
+
+
+# ---------- 语音识别（REST 模式） ----------
+def test_rms_and_segmenter():
+    import struct
+
+    from app.services.asr import _Segmenter, _rms
+
+    assert _rms(b"\x00\x00" * 10) == 0.0
+    loud = struct.pack("<800h", *([8000] * 800))  # 50ms 大音量帧（RMS=8000）
+    quiet = b"\x00\x00" * 800
+
+    seg = _Segmenter()
+    outs = []
+    for _ in range(6):  # 0.3s 语音
+        outs += seg.feed(loud)
+    assert outs == []  # 未满最短段长
+    for _ in range(18):  # +0.9s 静音 → 触发切段
+        outs += seg.feed(quiet)
+    assert len(outs) == 1
+    chunk, begin_ms, end_ms = outs[0]
+    assert end_ms == 1100 and begin_ms == 0  # 静音累计至 0.8s 的那帧触发切段
+
+    seg2 = _Segmenter()
+    seg2.feed(quiet)  # 0.05s 噪声
+    assert seg2.flush() == []  # 不足最短段长，丢弃
+
+
+def test_asr_provider_factory(monkeypatch):
+    from app.services import asr as asr_mod
+    from app.services import dbconfig
+
+    monkeypatch.setattr(dbconfig, "_cache", {"asr_provider": "rest"})
+    assert isinstance(asr_mod.create_asr(loop=None, out_queue=None), asr_mod.RestTranscriber)
+    monkeypatch.setattr(dbconfig, "_cache", {})
+    assert isinstance(asr_mod.create_asr(loop=None, out_queue=None), asr_mod.ASRWorker)
+
+
 def test_password_and_jwt():
     from app.security import create_access_token, decode_token, hash_password, verify_password
 

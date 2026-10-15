@@ -179,6 +179,8 @@ async def lifespan(app: FastAPI):
     await _light_migrate()
     async with SessionFactory() as db:
         await seed(db)
+    from .services import dbconfig
+    await dbconfig.load_overrides()
     logger.info("app started on %s:%s", s.app_host, s.app_port)
     yield
 

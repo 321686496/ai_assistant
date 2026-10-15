@@ -41,8 +41,11 @@ class Settings(BaseSettings):
     embedding_api_key: str = ""
     embedding_model: str = "text-embedding-v4"
 
-    # ASR
+    # ASR：asr_provider=dashscope（百炼流式 WS）| rest（OpenAI 兼容 REST 文件转写）
+    # rest 模式复用 LLM 的平台地址 llm_base_url 与 Key llm_api_key，模型名取 asr_model
+    asr_provider: str = "dashscope"
     dashscope_api_key: str = ""
+    dashscope_base_url: str = ""
     asr_model: str = "paraformer-realtime-v2"
     asr_language_hints: str = "zh,en"
 
@@ -52,6 +55,8 @@ class Settings(BaseSettings):
     rag_top_k: int = 5
     rag_min_score: float = 0.30
     session_keepalive_sec: int = 30
+    # 知识库检索模式：embedding=向量检索（需 Embedding 服务）；llm=大模型挑选（无需 Embedding）
+    kb_retrieval_mode: str = "llm"
 
     # 支付
     pay_provider: str = "dummy"

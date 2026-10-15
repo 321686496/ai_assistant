@@ -5,21 +5,23 @@ from collections.abc import AsyncIterator
 
 from openai import AsyncOpenAI
 
-from ..config import get_settings
+from . import dbconfig
 
 logger = logging.getLogger("llm")
 
 
 class LLMService:
     def __init__(self) -> None:
-        s = get_settings()
-        # 构造期容错：无 key 时用占位，调用接口时才会真正失败（便于测试替换实现）
-        key = s.llm_api_key or "missing-key"
-        self._client = AsyncOpenAI(base_url=s.llm_base_url, api_key=key, timeout=60, max_retries=1)
-        self._emb_base = s.embedding_base_url_eff
-        self._emb_key = s.embedding_api_key_eff or key
-        self._client_emb = AsyncOpenAI(base_url=self._emb_base, api_key=self._emb_key, timeout=30, max_retries=1) \
-            if self._emb_base != s.llm_base_url else self._client
+        # 配置解析走 dbconfig：DB 覆盖值优先，回落 .env（管理后台保存后由 reset_llm 重建单例生效）
+        key = dbconfig.cfg("llm_api_key") or "missing-key"
+        base = dbconfig.cfg("llm_base_url")
+        self._client = AsyncOpenAI(base_url=base, api_key=key, timeout=60, max_retries=1)
+        emb_base = dbconfig.cfg("embedding_base_url") or base
+        emb_key = dbconfig.cfg("embedding_api_key") or key
+        self._emb_base = emb_base
+        self._emb_key = emb_key
+        self._client_emb = AsyncOpenAI(base_url=emb_base, api_key=emb_key, timeout=30, max_retries=1) \
+            if emb_base != base else self._client
 
     async def chat(
         self,
@@ -29,12 +31,11 @@ class LLMService:
         max_tokens: int = 1024,
         json_mode: bool = False,
     ) -> str:
-        s = get_settings()
         kwargs: dict = {}
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
         resp = await self._client.chat.completions.create(
-            model=model or s.llm_model,
+            model=model or dbconfig.cfg("llm_model"),
             messages=messages,  # type: ignore[arg-type]
             temperature=temperature,
             max_tokens=max_tokens,
@@ -49,9 +50,8 @@ class LLMService:
         temperature: float = 0.7,
         max_tokens: int = 1024,
     ) -> AsyncIterator[str]:
-        s = get_settings()
         stream = await self._client.chat.completions.create(
-            model=model or s.llm_model,
+            model=model or dbconfig.cfg("llm_model"),
             messages=messages,  # type: ignore[arg-type]
             temperature=temperature,
             max_tokens=max_tokens,
@@ -68,7 +68,7 @@ class LLMService:
         for i in range(0, len(texts), 32):
             batch = texts[i : i + 32]
             resp = await self._client_emb.embeddings.create(
-                model=get_settings().embedding_model, input=batch
+                model=dbconfig.cfg("embedding_model"), input=batch
             )
             out.extend([d.embedding for d in resp.data])
         return out

@@ -5,10 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..config import get_settings
 from ..db import get_db
 from ..deps import get_current_user
 from ..models import KbChunk, KbDocument, User
+from ..services import dbconfig
 from ..services.llm import LLMService
 from ..services.rag import MAX_FILE_BYTES, PARSERS, Retriever, parse_document
 from ..services.rag import embed_texts
@@ -32,6 +32,12 @@ async def list_documents(user: User = Depends(get_current_user), db: AsyncSessio
     ]
 
 
+@router.get("/mode")
+async def retrieval_mode(_user: User = Depends(get_current_user)):
+    """当前知识库检索模式（前端展示用）。"""
+    return {"mode": dbconfig.cfg("kb_retrieval_mode")}
+
+
 @router.post("/documents")
 async def upload(file: UploadFile, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     filename = file.filename or "unnamed"
@@ -51,15 +57,22 @@ async def upload(file: UploadFile, user: User = Depends(get_current_user), db: A
 
     try:
         chunks = parse_document(filename, data)
-        s = get_settings()
-        texts = [f"{c.heading_path}\n{c.content}" if c.heading_path else c.content for c in chunks]
-        vectors = await embed_texts(LLMService(), texts)
-        for i, (c, vec) in enumerate(zip(chunks, vectors)):
-            db.add(KbChunk(
-                document_id=doc.id, chunk_index=i, content=c.content,
-                heading_path=c.heading_path, embedding=vec,
-                dim=len(vec), embed_model=s.embedding_model,
-            ))
+        if dbconfig.cfg("kb_retrieval_mode") == "llm":
+            # LLM 检索模式：不依赖 Embedding，仅存文本片段
+            for i, c in enumerate(chunks):
+                db.add(KbChunk(
+                    document_id=doc.id, chunk_index=i, content=c.content,
+                    heading_path=c.heading_path, embedding=b"", dim=0, embed_model="llm-mode",
+                ))
+        else:
+            texts = [f"{c.heading_path}\n{c.content}" if c.heading_path else c.content for c in chunks]
+            vectors = await embed_texts(LLMService(), texts)
+            for i, (c, vec) in enumerate(zip(chunks, vectors)):
+                db.add(KbChunk(
+                    document_id=doc.id, chunk_index=i, content=c.content,
+                    heading_path=c.heading_path, embedding=vec,
+                    dim=len(vec), embed_model=dbconfig.cfg("embedding_model"),
+                ))
         doc.chunk_count = len(chunks)
         doc.status = "ready"
         await db.commit()
@@ -90,7 +103,9 @@ async def remove(doc_id: str, user: User = Depends(get_current_user), db: AsyncS
 @router.post("/reindex")
 async def reindex(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """用当前 EMBEDDING_MODEL 重建所有文档向量。"""
-    s = get_settings()
+    if dbconfig.cfg("kb_retrieval_mode") == "llm":
+        # LLM 检索模式不使用向量，重建无意义
+        return {"ok": 0, "failed": 0, "skipped": "当前为 LLM 检索模式，无需重建向量"}
     docs = (await db.execute(select(KbDocument).where(KbDocument.user_id == user.id))).scalars().all()
     llm = LLMService()
     ok, failed = 0, 0
@@ -108,7 +123,7 @@ async def reindex(user: User = Depends(get_current_user), db: AsyncSession = Dep
                 db.add(KbChunk(
                     document_id=doc.id, chunk_index=i, content=c.content,
                     heading_path=c.heading_path, embedding=vec,
-                    dim=len(vec), embed_model=s.embedding_model,
+                    dim=len(vec), embed_model=dbconfig.cfg("embedding_model"),
                 ))
             doc.chunk_count = len(chunks)
             doc.status = "ready"

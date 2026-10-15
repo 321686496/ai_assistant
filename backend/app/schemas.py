@@ -104,6 +104,12 @@ class AdminPlanOut(PlanOut):
     is_active: bool = True
 
 
+class AdminConfigPut(BaseModel):
+    """管理端保存系统配置：仅提交要变更的键；密钥留空=不修改；空串=清除覆盖。"""
+
+    values: dict[str, str]
+
+
 class AdminPlanActive(BaseModel):
     is_active: bool
 

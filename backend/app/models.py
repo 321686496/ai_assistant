@@ -116,6 +116,16 @@ class Scenario(Base):
     created_at: Mapped[float] = mapped_column(Float, default=now_ts)
 
 
+class ConfigItem(Base):
+    """运行时配置项：AI 服务类配置持久化到 DB、后台可视化编辑，覆盖 .env 默认值。"""
+
+    __tablename__ = "config_items"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(String(2048), default="")
+    updated_at: Mapped[float] = mapped_column(Float, default=now_ts, onupdate=now_ts)
+
+
 class Interview(Base):
     __tablename__ = "interviews"
 

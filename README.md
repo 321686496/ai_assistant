@@ -21,7 +21,7 @@ cd backend
 python -m venv .venv
 .venv\Scripts\activate            # Windows
 pip install -r requirements.txt
-copy .env.example .env            # 填入 LLM_API_KEY / DASHSCOPE_API_KEY 等
+copy .env.example .env            # 仅需关注数据库/JWT/管理员账号等引导项；AI 配置全部在管理后台填写
 uvicorn app.main:app --reload --port 8100   # 本机 8000 被其他服务占用，统一用 8100
 ```
 
@@ -73,9 +73,12 @@ cp ../backend/.env.example ../backend/.env
 |---|---|
 | `JWT_SECRET` | 改为 64 位随机十六进制（`openssl rand -hex 32`） |
 | `ADMIN_PASSWORD` | 管理员初始密码 |
-| `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL` | OpenAI 兼容大模型 |
-| `DASHSCOPE_API_KEY` | 阿里云百炼实时语音识别 |
-| `PAY_NOTIFY_BASE` | 支付回调地址前缀，填 `https://你的域名` |
+
+> AI 服务配置（LLM/Embedding 的 Key 与模型、阿里云百炼语音识别 Key）**不必写在 .env**——登录管理后台 →「系统配置」直接填写，持久化到数据库、优先于 .env 生效。.env 仅保留数据库连接、JWT、管理员账号等引导项。
+>
+> **知识库检索模式**（后台「系统配置 → 知识库检索模式」可切换）：`llm` = 大模型直接挑选相关片段，无需 Embedding 服务（默认）；`embedding` = 向量检索，需配置可用的 Embedding 模型。切换到 embedding 模式后，请到知识库页点「重建索引」为新模型生成向量。
+>
+> **语音识别模式**（后台「系统配置 → 语音识别模式」）：`dashscope` = 阿里云百炼实时流式（需百炼 APIKey，支持增量上屏）；`rest` = OpenAI 兼容 `/v1/audio/transcriptions` 整段转写（复用 LLM 的平台地址与 Key，模型名填「语音识别模型名」，如 `qwen3-asr-flash-realtime`；按静音自动切段，无增量上屏）。保存后下一场面试生效。
 
 ### 2. 启动
 
@@ -112,6 +115,7 @@ flutter build apk --release --dart-define=API_BASE=https://你的域名
 - **用户管理**：禁用/启用、调整会员方案与配额（时长/复盘次数增减，均记入用量流水）
 - **模拟面试场景**：内置 5 个场景（后端/前端/产品/行为/算法）首启自动生成；可新建岗位场景、编辑题目与评分参考要点、上下架、删除
 - **会员方案**：套餐新建/编辑/上下架（价格、有效期、配额、卖点）
+- **系统配置**：AI 服务密钥/模型名（LLM、Embedding、语音识别）存数据库并在后台可视化编辑，密钥脱敏回显；保存后 LLM 立即生效，语音识别下一场面试生效
 - **用量流水**：全平台扣费/发放明细，支持按 user_id 过滤
 
 ## 模拟面试

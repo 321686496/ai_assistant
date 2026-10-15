@@ -3,9 +3,9 @@
  * 仅 is_admin 用户可进入（前端校验 + 后端 /api/admin/* 双重保护）。
  */
 import { useCallback, useEffect, useState } from "react";
-import { Navigate } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { del, get, patch, post, put } from "../api/client";
-import { showToast } from "../App";
+import { Logo, showToast } from "../App";
 import { useAuth, User } from "../stores";
 
 interface Stats { users: number; interviews: number; paid_orders: number; revenue_cents: number; }
@@ -29,6 +29,9 @@ interface UsageLog {
   id: string; user_id: string; kind: string; amount: number;
   note: string; created_at: number;
 }
+interface ConfigRow {
+  key: string; label: string; secret: boolean; is_set: boolean; value: string;
+}
 
 const KIND_LABEL: Record<string, string> = {
   interview_minutes: "面试时长", report: "复盘", grant: "方案发放",
@@ -42,10 +45,22 @@ function yuan(cents: number) {
   return `¥${(cents / 100).toFixed(2)}`;
 }
 
+type SectionKey = "stats" | "users" | "scenarios" | "plans" | "config" | "logs";
+
+const SECTIONS: { key: SectionKey; label: string; desc: string }[] = [
+  { key: "stats", label: "平台概览", desc: "注册用户、面试场次与收入总览" },
+  { key: "users", label: "用户管理", desc: "会员方案、配额调整与账号状态" },
+  { key: "scenarios", label: "面试场景", desc: "模拟面试场景与题库运营" },
+  { key: "plans", label: "会员方案", desc: "定价、权益与上下架" },
+  { key: "config", label: "系统配置", desc: "AI 服务参数与密钥（存数据库，覆盖 .env）" },
+  { key: "logs", label: "用量流水", desc: "配额与额度变动明细" },
+];
+
 export default function Admin() {
   const user = useAuth((s) => s.user);
   const setUser = useAuth((s) => s.setUser);
   const [checked, setChecked] = useState(false);
+  const [tab, setTab] = useState<SectionKey>("stats");
 
   useEffect(() => {
     // 进入后台时从服务端刷新身份，避免 localStorage 旧数据误判
@@ -59,13 +74,37 @@ export default function Admin() {
   if (!user || !checked) return null;
   if (!user.is_admin) return <Navigate to="/home" replace />;
 
+  const cur = SECTIONS.find((s) => s.key === tab)!;
+
   return (
-    <div className="page">
-      <StatsSection />
-      <UsersSection />
-      <ScenariosSection />
-      <PlansSection />
-      <LogsSection />
+    <div className="admin-shell">
+      <aside className="admin-side">
+        <Link to="/home" className="brand">
+          <Logo size={24} />
+          <span>AI 面试助手</span>
+        </Link>
+        <div className="admin-tag">管理控制台</div>
+        <nav className="admin-nav">
+          {SECTIONS.map((s) => (
+            <button key={s.key} className={tab === s.key ? "active" : ""} onClick={() => setTab(s.key)}>
+              {s.label}
+            </button>
+          ))}
+        </nav>
+        <Link to="/home" className="admin-back">← 返回客户端</Link>
+      </aside>
+      <main className="admin-main">
+        <header className="admin-head">
+          <h2>{cur.label}</h2>
+          <p>{cur.desc}</p>
+        </header>
+        {tab === "stats" && <StatsSection />}
+        {tab === "users" && <UsersSection />}
+        {tab === "scenarios" && <ScenariosSection />}
+        {tab === "plans" && <PlansSection />}
+        {tab === "config" && <ConfigSection />}
+        {tab === "logs" && <LogsSection />}
+      </main>
     </div>
   );
 }
@@ -79,8 +118,7 @@ function StatsSection() {
   if (!stats) return null;
   return (
     <>
-      <div className="section-title" style={{ marginTop: 8 }}>平台概览</div>
-      <div className="stat-row">
+      <div className="stat-row" style={{ marginTop: 0 }}>
         <div className="stat"><div className="v">{stats.users}</div><div className="k">注册用户</div></div>
         <div className="stat"><div className="v">{stats.interviews}</div><div className="k">面试场次</div></div>
         <div className="stat"><div className="v">{stats.paid_orders}</div><div className="k">付费订单</div></div>
@@ -126,7 +164,6 @@ function UsersSection() {
 
   return (
     <>
-      <div className="section-title">用户管理</div>
       <div className="card" style={{ padding: 0, overflowX: "auto" }}>
         <table className="table">
           <thead>
@@ -513,6 +550,73 @@ function LogsSection() {
             ))}
           </tbody>
         </table>
+      </div>
+    </>
+  );
+}
+
+function ConfigSection() {
+  const [rows, setRows] = useState<ConfigRow[]>([]);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+
+  const reload = useCallback(() => {
+    get<ConfigRow[]>("/api/admin/configs")
+      .then((list) => {
+        setRows(list);
+        setDraft(Object.fromEntries(list.map((r) => [r.key, r.secret ? "" : r.value])));
+      })
+      .catch((e) => showToast((e as Error).message, true));
+  }, []);
+  useEffect(reload, [reload]);
+
+  async function save() {
+    setSaving(true);
+    try {
+      // 密钥类仅提交非空输入（留空=不修改）；普通类全部提交（清空=恢复 .env 默认）
+      const values: Record<string, string> = {};
+      for (const r of rows) {
+        const v = String(draft[r.key] ?? "").trim();
+        if (r.secret) {
+          if (v) values[r.key] = v;
+        } else {
+          values[r.key] = v;
+        }
+      }
+      const res = await put<{ ok: boolean; changed: string[] }>("/api/admin/configs", { values });
+      showToast(res.changed.length ? `已保存 ${res.changed.length} 项，LLM 立即生效` : "无变更");
+      reload();
+    } catch (e) { showToast((e as Error).message, true); }
+    finally { setSaving(false); }
+  }
+
+  return (
+    <>
+      <div className="section-title">系统配置（全部 AI 服务 · 存数据库）</div>
+      <div className="card" style={{ marginTop: 12 }}>
+        <div className="hint" style={{ marginBottom: 12 }}>
+          全部 AI 配置（LLM / Embedding / 语音识别 / 实时问答编排）都在此管理，无需修改 .env。
+          保存后：LLM 与编排参数立即生效；语音识别在下一场面试生效。密钥已配置时留空表示不修改；普通项清空表示恢复内置默认值。
+        </div>
+        <div className="form-grid">
+          {rows.map((r) => (
+            <div key={r.key}>
+              <label>{r.label}</label>
+              <input
+                type={r.secret ? "password" : "text"}
+                value={draft[r.key] ?? ""}
+                autoComplete="off"
+                placeholder={r.secret
+                  ? (r.is_set ? `已配置（${r.value}）· 输入新值覆盖` : "未配置")
+                  : "清空则恢复 .env 默认"}
+                onChange={(e) => setDraft({ ...draft, [r.key]: e.target.value })}
+              />
+            </div>
+          ))}
+        </div>
+        <div style={{ marginTop: 12 }}>
+          <button className="btn-sm" disabled={saving} onClick={save}>{saving ? "保存中…" : "保存配置"}</button>
+        </div>
       </div>
     </>
   );

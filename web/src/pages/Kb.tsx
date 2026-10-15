@@ -16,10 +16,12 @@ interface Doc {
 export default function Kb() {
   const [docs, setDocs] = useState<Doc[]>([]);
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<string>("");
   const fileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(() => {
     get<Doc[]>("/api/kb/documents").then(setDocs).catch((e) => showToast((e as Error).message, true));
+    get<{ mode: string }>("/api/kb/mode").then((r) => setMode(r.mode)).catch(() => {});
   }, []);
   useEffect(load, [load]);
 
@@ -53,8 +55,12 @@ export default function Kb() {
   async function reindex() {
     setBusy(true);
     try {
-      const r = await post<{ ok: number; failed: number }>("/api/kb/reindex");
-      showToast(`重建完成：成功 ${r.ok} 个${r.failed ? `，失败 ${r.failed} 个` : ""}`);
+      const r = await post<{ ok: number; failed: number; skipped?: string }>("/api/kb/reindex");
+      if (r.skipped) {
+        showToast(r.skipped);
+      } else {
+        showToast(`重建完成：成功 ${r.ok} 个${r.failed ? `，失败 ${r.failed} 个` : ""}`);
+      }
       load();
     } catch (e) {
       showToast((e as Error).message, true);
@@ -69,6 +75,7 @@ export default function Kb() {
       <p className="hint">
         上传你的面试方法论 / 高分回答模板（支持 txt、md、pdf、docx，10MB 以内）。
         AI 的实时参考回答与复盘评分都会优先参考这里的内容。
+        {mode && <> 当前检索模式：<b style={{ color: "var(--text)" }}>{mode === "llm" ? "大模型挑选（无需 Embedding 服务）" : "向量检索"}</b>，可在管理后台切换。</>}
       </p>
       <div style={{ display: "flex", gap: 10, alignItems: "center", margin: "14px 0" }}>
         <input type="file" accept=".txt,.md,.pdf,.docx" ref={fileRef} style={{ maxWidth: 320 }} />

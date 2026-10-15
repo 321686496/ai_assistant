@@ -12,6 +12,7 @@ import time
 from ..models import Answer, Interview, Utterance
 from ..prompts.live_answer import LIVE_ANSWER_SYSTEM
 from ..prompts.question_judge import JUDGE_SYSTEM, JUDGE_USER_TMPL
+from . import dbconfig
 from .llm import LLMService, parse_json_loose
 
 logger = logging.getLogger("coach")
@@ -32,11 +33,10 @@ class Coach:
 
     # ---------- 入口 ----------
     def on_utterance(self, utt: Utterance) -> None:
-        s = self.session.settings
         if self._debounce_task and not self._debounce_task.done():
             self._debounce_task.cancel()
         self._debounce_task = asyncio.create_task(
-            self._debounce_fire(s.answer_trigger_silence_ms / 1000)
+            self._debounce_fire(dbconfig.cfg_num("answer_trigger_silence_ms") / 1000)
         )
 
     def cancel(self) -> None:
@@ -56,9 +56,8 @@ class Coach:
 
     # ---------- 判定 + 出答 ----------
     async def _maybe_answer(self, *, force: bool) -> None:
-        s = self.session.settings
         now = time.monotonic()
-        if not force and (now - self._last_answer_at) * 1000 < s.answer_cooldown_ms:
+        if not force and (now - self._last_answer_at) * 1000 < dbconfig.cfg_num("answer_cooldown_ms"):
             return
         if self.session.paused or self.session.ended:
             return
@@ -83,7 +82,7 @@ class Coach:
                         {"role": "user", "content": JUDGE_USER_TMPL.format(
                             transcript=self._clip([u.text for u in window]))},
                     ],
-                    model=s.judge_model,
+                    model=dbconfig.judge_model(),
                     temperature=0,
                     max_tokens=120,
                     json_mode=True,

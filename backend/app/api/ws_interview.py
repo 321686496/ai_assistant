@@ -20,12 +20,13 @@ from ..db import SessionFactory
 from ..deps import get_current_user_ws_token
 from ..models import Answer, Interview, KbChunk, Scenario, Utterance, User
 from ..schemas import WSUp, down
-from ..services.asr import ASREvent, ASRWorker, EV_CLOSED, EV_COMPLETE, EV_ERROR, EV_OPEN, EV_PARTIAL, EV_SENTENCE
+from ..services import dbconfig
+from ..services.asr import ASRClient, ASREvent, EV_CLOSED, EV_COMPLETE, EV_ERROR, EV_OPEN, EV_PARTIAL, EV_SENTENCE, create_asr
 from ..services.audio_store import WavWriter
 from ..services.coach import Coach
 from ..services.llm import LLMService
 from ..services.quota import QuotaError, check_can_start_interview, settle_interview
-from ..services.rag import Retriever
+from ..services.rag import Retriever, smart_search
 logger = logging.getLogger("ws")
 router = APIRouter(tags=["ws"])
 
@@ -39,7 +40,7 @@ class InterviewSession:
     ws: WebSocket
     loop: asyncio.AbstractEventLoop
     wav: WavWriter
-    asr: ASRWorker
+    asr: ASRClient
     coach: Coach
     llm: LLMService
     events: asyncio.Queue = field(default_factory=asyncio.Queue)
@@ -105,15 +106,15 @@ class InterviewSession:
             await db.commit()
 
     async def retrieve_for_question(self, question: str, max_chars: int) -> tuple[str, list[dict]]:
-        s = get_settings()
         try:
             async with SessionFactory() as db:
-                rows = (await db.execute(
-                    select(KbChunk).where(KbChunk.embed_model == Retriever.model_key())
-                )).scalars().all()
+                q = select(KbChunk)
+                if dbconfig.cfg("kb_retrieval_mode") != "llm":  # LLM 模式不依赖向量，取全部片段
+                    q = q.where(KbChunk.embed_model == Retriever.model_key())
+                rows = (await db.execute(q)).scalars().all()
                 if not rows:
                     return "", []
-                hits = await Retriever.search(self.llm, list(rows), question, top_k=s.rag_top_k, min_score=s.rag_min_score)
+                hits = await smart_search(self.llm, list(rows), question, top_k=dbconfig.cfg_num("rag_top_k"), min_score=dbconfig.cfg_num("rag_min_score"))
         except Exception:  # noqa: BLE001
             logger.exception("rag search failed")
             return "", []
@@ -157,6 +158,12 @@ def get_llm() -> LLMService:
     if _llm_singleton is None:
         _llm_singleton = LLMService()
     return _llm_singleton
+
+
+def reset_llm() -> None:
+    """配置变更后丢弃 LLM 单例，下次取用时按新配置重建。"""
+    global _llm_singleton
+    _llm_singleton = None
 
 
 # ---------- 模拟面试出题 ----------
@@ -355,7 +362,7 @@ async def ws_interview(ws: WebSocket):
 
                     loop = asyncio.get_running_loop()
                     wav = WavWriter(settings.data_dir / "audio" / f"{interview_id}.wav")
-                    asr = ASRWorker(loop=loop, out_queue=asyncio.Queue(), sample_rate=16000)
+                    asr = create_asr(loop=loop, out_queue=asyncio.Queue(), sample_rate=16000)
                     session = InterviewSession(
                         interview_id=interview_id, user=fresh, ws=ws, loop=loop,
                         wav=wav, asr=asr, coach=Coach(None, get_llm()), llm=get_llm(),
@@ -464,7 +471,7 @@ async def ws_interview(ws: WebSocket):
             consumer.cancel()
 
         async def keepalive():
-            await asyncio.sleep(settings.session_keepalive_sec)
+            await asyncio.sleep(dbconfig.cfg_num("session_keepalive_sec"))
             await _finalize(session, status="finished")
             asyncio.create_task(_schedule_report(session.interview_id, session.user.id))
 

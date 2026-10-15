@@ -65,32 +65,46 @@ export default function Home() {
 
   return (
     <div className="page">
-      <div className="stat-row">
-        <button onClick={startInterview} style={{ fontSize: "1.05rem", padding: "14px 34px" }}>
-          ● 开始一场面试
+      {/* 主行动区 */}
+      <section className="home-cta">
+        <div>
+          <h1>面试进行中，答案就在手边</h1>
+          <p className="hint">
+            实时转写双方对话，面试官提问后自动给出参考回答；对话全程保存，结束后可生成复盘报告。
+          </p>
+        </div>
+        <button className="cta-primary" onClick={startInterview} disabled={liveStatus === "recording"}>
+          {liveStatus === "recording" ? <span className="rec-dot" /> : <span className="rec-dot" style={{ animation: "none" }} />}
+          开始实时面试
         </button>
-      </div>
+      </section>
 
-      <div className="section-title">模拟面试</div>
-      <div className="plans-grid">
+      {/* 模拟面试 */}
+      <div className="section-head">
+        <h3 className="section-title">模拟面试</h3>
+        <p className="hint">
+          AI 面试官按场景题目逐题提问，你语音作答；结束后基于参考要点生成复盘报告。模拟模式不展示实时参考回答。
+        </p>
+      </div>
+      <div className="sc-grid">
         {scenarios.length === 0 && <div className="hint">暂无可用的模拟面试场景</div>}
         {scenarios.map((sc) => (
-          <div className="card plan-card" key={sc.id}>
-            <span className="badge">{sc.category}</span>
-            <div style={{ fontWeight: 700, margin: "10px 0 4px" }}>{sc.title}</div>
-            <div className="hint" style={{ minHeight: 38 }}>{sc.description}</div>
-            <div className="hint" style={{ margin: "6px 0 12px" }}>
+          <div className="card sc-card" key={sc.id}>
+            <div><span className="badge">{sc.category}</span></div>
+            <div className="t">{sc.title}</div>
+            <div className="desc">{sc.description}</div>
+            <div className="meta">
               {sc.difficulty} · {sc.question_count} 题 · 约 {sc.duration_min} 分钟
             </div>
             <button onClick={() => startMock(sc)}>开始模拟</button>
           </div>
         ))}
       </div>
-      <p className="hint" style={{ marginTop: 10 }}>
-        模拟面试由 AI 面试官按场景题目逐题提问，你语音作答；结束后基于参考要点生成复盘报告。模拟模式不展示实时参考回答。
-      </p>
 
-      <div className="section-title">面试记录</div>
+      {/* 面试记录 */}
+      <div className="section-head">
+        <h3 className="section-title">面试记录</h3>
+      </div>
       <div className="card" style={{ padding: 0 }}>
         {rows.length === 0 && <div className="empty">还没有面试记录，点击上方按钮开始第一场</div>}
         {rows.map((r) => (
@@ -98,7 +112,7 @@ export default function Home() {
             <div>
               <div className="t">
                 {r.title || "未命名面试"}{" "}
-                <span className={`badge ${r.status === "finished" ? "green" : "amber"}`}>
+                <span className={`badge ${r.status === "finished" ? "green" : "amber"}`} style={{ marginLeft: 6 }}>
                   {r.status === "finished" ? "已结束" : "进行中"}
                 </span>
               </div>
@@ -118,9 +132,9 @@ export default function Home() {
         ))}
       </div>
       {liveStatus === "recording" && (
-        <div className="hint" style={{ marginTop: 14 }}>
+        <p className="hint" style={{ marginTop: 14 }}>
           注意：当前有一场进行中的面试，重新开始前请先在实时页结束它。
-        </div>
+        </p>
       )}
     </div>
   );

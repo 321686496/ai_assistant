@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..config import get_settings
+from . import dbconfig
 from .llm import LLMService
 
 logger = logging.getLogger("rag")
@@ -167,12 +167,15 @@ async def embed_texts(llm: LLMService, texts: list[str]) -> list[bytes]:
 class Retriever:
     """内存矩阵余弦检索。数据变更后调用 invalidate()。"""
 
+    LLM_PICK_MAX_CHUNKS = 80  # LLM 模式一次最多参与挑选的片段数
+    LLM_PICK_SNIPPET = 160  # LLM 模式每块送去判读的内容截断长度
+
     _cache: dict[str, tuple[np.ndarray, list[int]]] = {}  # embed_model -> (matrix, chunk_ids)
     _model_key: str = ""
 
     @classmethod
     def model_key(cls) -> str:
-        return get_settings().embedding_model
+        return dbconfig.cfg("embedding_model")
 
     @classmethod
     def invalidate(cls) -> None:
@@ -227,7 +230,59 @@ class Retriever:
         return results
 
 
+async def llm_pick(llm: LLMService, rows: list, query: str, top_k: int) -> list[dict]:
+    """LLM 检索模式：不依赖 Embedding，让 LLM 从片段列表中挑出与问题最相关的 top_k 块。
+
+    返回结构与 Retriever.search 一致；score 为排名分（1.0 递减），仅供展示排序。
+    片段数超过 LLM_PICK_MAX_CHUNKS 时截断（超出部分不参与挑选）。
+    """
+    if not rows:
+        return []
+    rows = rows[: Retriever.LLM_PICK_MAX_CHUNKS]
+    # 目录编号从 1 开始（LLM 对 1-based 编号更稳），解析时减一映射回下标
+    catalog = "\n".join(
+        f"{i + 1}. {r.heading_path}：{r.content[: Retriever.LLM_PICK_SNIPPET]}" if r.heading_path
+        else f"{i + 1}. {r.content[: Retriever.LLM_PICK_SNIPPET]}"
+        for i, r in enumerate(rows)
+    )
+    prompt = (
+        f"知识库片段列表：\n{catalog}\n\n"
+        f"问题：{query}\n\n"
+        f"请从上述片段中挑出与问题最相关的至多 {top_k} 个片段。"
+        f"仅输出片段编号，用英文逗号分隔，按相关度从高到低，不要输出任何其他内容。"
+    )
+    raw = (await llm.chat(
+        [{"role": "user", "content": prompt}], temperature=0.0, max_tokens=100,
+    )).strip()
+    nums = [int(n) for n in re.findall(r"\d+", raw)]
+    picked: list[dict] = []
+    seen: set[int] = set()
+    denom = max(len(nums), 1)
+    for n in nums:
+        idx = n - 1
+        if 0 <= idx < len(rows) and idx not in seen:
+            seen.add(idx)
+            row = rows[idx]
+            picked.append({
+                "chunk_id": row.id,
+                "document_id": row.document_id,
+                "content": row.content,
+                "heading_path": row.heading_path,
+                "score": round(1.0 - len(picked) / (denom + 1), 4),
+            })
+            if len(picked) >= top_k:
+                break
+    return picked
+
+
+async def smart_search(llm: LLMService, rows: list, query: str, top_k: int, min_score: float) -> list[dict]:
+    """知识库检索统一入口：按后台 kb_retrieval_mode 分流到向量检索或 LLM 挑选。"""
+    if dbconfig.cfg("kb_retrieval_mode") == "llm":
+        return await llm_pick(llm, rows, query, top_k)
+    return await Retriever.search(llm, rows, query, top_k=top_k, min_score=min_score)
+
+
 __all__ = [
     "Chunk", "PARSERS", "MAX_FILE_BYTES", "parse_document", "encode_vector",
-    "decode_vector", "embed_texts", "Retriever", "CHUNK_SIZE",
+    "decode_vector", "embed_texts", "Retriever", "llm_pick", "smart_search", "CHUNK_SIZE",
 ]

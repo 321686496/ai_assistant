@@ -125,17 +125,17 @@ export default function Report() {
 
           <div className="grid-2" style={{ marginTop: 16 }}>
             <div className="card">
-              <div className="section-title" style={{ marginTop: 0 }}>✅ 做得好的</div>
+              <div className="section-title mark good" style={{ marginTop: 0 }}>做得好的</div>
               {r.strengths?.length ? (
                 <ul>{r.strengths.map((s, i) => <li key={i} style={{ lineHeight: 1.8 }}>{s}</li>)}</ul>
               ) : <div className="hint">暂无</div>}
-              <div className="section-title">🛠 改进建议</div>
+              <div className="section-title mark fix">改进建议</div>
               {r.improvements?.length ? (
                 <ul>{r.improvements.map((s, i) => <li key={i} style={{ lineHeight: 1.8 }}>{s}</li>)}</ul>
               ) : <div className="hint">暂无</div>}
             </div>
             <div className="card">
-              <div className="section-title" style={{ marginTop: 0 }}>❌ 回答错误点</div>
+              <div className="section-title mark bad" style={{ marginTop: 0 }}>回答错误点</div>
               {r.errors?.length ? r.errors.map((e, i) => (
                 <div className="err-card" key={i}>
                   <div className="quote">「{e.quote}」</div>
@@ -146,7 +146,7 @@ export default function Report() {
             </div>
           </div>
 
-          <div className="section-title">⭐ 理想回答对照</div>
+          <div className="section-title mark ideal">理想回答对照</div>
           {r.ideal_answers?.length ? r.ideal_answers.map((a, i) => (
             <div className="ideal-card" key={i}>
               <div><b>问：</b>{a.question}</div>

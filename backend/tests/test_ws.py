@@ -63,7 +63,7 @@ def test_ws_full_flow(monkeypatch):
     from app.api import ws_interview
     from app.services import report as report_mod
 
-    monkeypatch.setattr(ws_interview, "ASRWorker", FakeASR)
+    monkeypatch.setattr(ws_interview, "create_asr", lambda **kw: FakeASR(**kw))
     fake_llm = FakeLLM()
     monkeypatch.setattr(ws_interview, "get_llm", lambda: fake_llm)
     monkeypatch.setattr(report_mod, "LLMService", lambda: fake_llm)
@@ -140,7 +140,7 @@ def test_ws_full_flow(monkeypatch):
 def test_ws_quota_block(monkeypatch):
     from app.api import ws_interview
 
-    monkeypatch.setattr(ws_interview, "ASRWorker", FakeASR)
+    monkeypatch.setattr(ws_interview, "create_asr", lambda **kw: FakeASR(**kw))
     monkeypatch.setattr(ws_interview, "get_llm", lambda: FakeLLM())
 
     with TestClient(app:= __import__("app.main", fromlist=["app"]).app) as c:

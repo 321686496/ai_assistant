@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from ..config import get_settings
+from . import dbconfig
 
 logger = logging.getLogger("asr")
 
@@ -35,6 +35,21 @@ class ASREvent:
     message: str = ""
 
 
+def _apply_ws_endpoint(dashscope_mod: Any) -> None:
+    """按后台配置覆盖 DashScope WebSocket 端点（下一场面试生效）。
+
+    配置了 dashscope_base_url 则指向该地址（需 DashScope 协议兼容的网关），
+    留空则回落 SDK 默认（官方 wss://dashscope.aliyuncs.com）。
+    """
+    ws_base = (dbconfig.cfg("dashscope_base_url") or "").strip()
+    if ws_base:
+        dashscope_mod.base_websocket_api_url = ws_base
+    else:
+        from dashscope.common import env as ds_env
+
+        dashscope_mod.base_websocket_api_url = ds_env.base_websocket_api_url
+
+
 @dataclass
 class ASRWorker:
     """每个面试会话一个实例。start() 后调用 send_audio()；finish() 收尾。"""
@@ -47,6 +62,7 @@ class ASRWorker:
     _thread: threading.Thread | None = field(default=None, init=False)
     _started: bool = field(default=False, init=False)
     _stopping: bool = field(default=False, init=False)
+    _fatal: bool = field(default=False, init=False)  # 401/403 等不可恢复错误，跳过重连
 
     MAX_RESTARTS = 3  # 识别流中断后的自动重建次数上限
 
@@ -66,13 +82,14 @@ class ASRWorker:
 
     # ---------- worker 线程 ----------
     def _run(self) -> None:  # pragma: no cover - 需要真实 SDK/网络，单测中 mock
-        settings = get_settings()
         try:
             import dashscope
             from dashscope.audio.asr import Recognition, RecognitionCallback, RecognitionResult
 
-            if settings.dashscope_api_key:
-                dashscope.api_key = settings.dashscope_api_key
+            api_key = dbconfig.cfg("dashscope_api_key")
+            if api_key:
+                dashscope.api_key = api_key
+            _apply_ws_endpoint(dashscope)
 
             worker = self
 
@@ -104,6 +121,8 @@ class ASRWorker:
                         status = getattr(message, "status_code", None)
                         msg = getattr(message, "message", None)
                         text = str(msg or code or "未知 ASR 错误")
+                        if str(status) in ("401", "403"):  # 鉴权失败，重连无意义
+                            worker._fatal = True
                         logger.error("asr error: status=%s code=%s message=%s", status, code, msg)
                         worker._post(ASREvent(EV_ERROR, message=text))
                     except Exception:  # noqa: BLE001
@@ -118,10 +137,10 @@ class ASRWorker:
 
             def _create() -> Any:
                 rec = Recognition(
-                    model=settings.asr_model,
+                    model=dbconfig.cfg("asr_model"),
                     format="pcm",
                     sample_rate=self.sample_rate,
-                    language_hints=settings.asr_language_hint_list or None,
+                    language_hints=dbconfig.cfg_list("asr_language_hints") or None,
                     callback=_Callback(),
                 )
                 rec.start()
@@ -141,6 +160,15 @@ class ASRWorker:
                     logger.exception("send_audio_frame failed, restarting asr")
                     self._started = False
                     recognition = None
+                    if self._fatal:  # 鉴权类错误（401/403）：重连无意义，立即终止
+                        worker._post(ASREvent(EV_ERROR, message="语音识别鉴权失败（401/403）：百炼 APIKey 未配置或无效。请到 管理后台→系统配置→「阿里云百炼 APIKey」填入有效 key，保存后下一场面试生效"))
+                        while True:  # 丢弃积压帧
+                            try:
+                                if self._audio_q.get_nowait() is None:
+                                    break
+                            except queue.Empty:
+                                break
+                        break
                     restarted = False
                     for attempt in range(self.MAX_RESTARTS):
                         if self._stopping:
@@ -181,3 +209,208 @@ class ASRWorker:
 
     def _post(self, ev: ASREvent) -> None:
         self.loop.call_soon_threadsafe(self.out_queue.put_nowait, ev)
+
+
+# ---------- REST 整段转写模式 ----------
+# 适用于 OpenAI 兼容的 /v1/audio/transcriptions 接口（如自建 MaaS 平台）。
+# 无流式增量：按静音切段积累音频，整段 POST 转写后以 EV_SENTENCE 事件返回。
+
+def _rms(frame: bytes) -> float:
+    """16bit PCM 帧的均方根幅值（0~32768），用于静音检测。"""
+    import array
+
+    n = len(frame) // 2
+    if n == 0:
+        return 0.0
+    arr = array.array("h")
+    arr.frombytes(frame[: n * 2])
+    return (sum(x * x for x in arr) / n) ** 0.5
+
+
+def _pcm_to_wav(frames: list[bytes], sample_rate: int) -> bytes:
+    import io
+    import wave
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sample_rate)
+        for f in frames:
+            w.writeframes(f)
+    return buf.getvalue()
+
+
+class _Segmenter:
+    """按静音把连续 PCM 帧切成段（线程内增量状态机）。
+
+    静音超过 silence_sec 且段长 >= min_seg_sec 时切段；
+    段长达到 max_seg_sec 强制切段；不足 min_seg_sec 的尾部丢弃（噪声过滤）。
+    返回 (段帧列表, begin_ms, end_ms)，时间为累计音频时钟。
+    """
+
+    def __init__(
+        self, sample_rate: int = 16000, silence_rms: float = 600.0,
+        silence_sec: float = 0.8, max_seg_sec: float = 30.0, min_seg_sec: float = 0.5,
+    ) -> None:
+        self.sample_rate = sample_rate
+        self.silence_rms = silence_rms
+        self.silence_sec = silence_sec
+        self.max_seg_sec = max_seg_sec
+        self.min_seg_sec = min_seg_sec
+        self.buf: list[bytes] = []
+        self.sil = 0.0
+        self.total_ms = 0
+
+    def _total_sec(self) -> float:
+        return sum(len(f) // 2 for f in self.buf) / self.sample_rate
+
+    def feed(self, frame: bytes) -> list[tuple[list[bytes], int, int]]:
+        dur_ms = round(len(frame) // 2 / self.sample_rate * 1000)
+        self.total_ms += dur_ms
+        self.buf.append(frame)
+        if _rms(frame) < self.silence_rms:
+            self.sil += dur_ms / 1000
+        else:
+            self.sil = 0.0
+        total = self._total_sec()
+        if (self.sil >= self.silence_sec and total >= self.min_seg_sec) or total >= self.max_seg_sec:
+            return [self._emit()]
+        return []
+
+    def flush(self) -> list[tuple[list[bytes], int, int]]:
+        if self._total_sec() >= self.min_seg_sec:
+            return [self._emit()]
+        self.buf = []
+        return []
+
+    def _emit(self) -> tuple[list[bytes], int, int]:
+        chunk, self.buf, self.sil = self.buf, [], 0.0
+        end_ms = self.total_ms
+        begin_ms = end_ms - round(sum(len(f) // 2 for f in chunk) / self.sample_rate * 1000)
+        return chunk, begin_ms, end_ms
+
+
+@dataclass
+class RestTranscriber:
+    """REST 整段转写 ASR：与 ASRWorker 同接口（start/send_audio/finish + out_queue 事件）。"""
+
+    loop: asyncio.AbstractEventLoop
+    out_queue: asyncio.Queue
+
+    sample_rate: int = 16000
+    _audio_q: queue.Queue = field(default_factory=queue.Queue, init=False)
+    _thread: threading.Thread | None = field(default=None, init=False)
+    _stopping: bool = field(default=False, init=False)
+    _fatal: bool = field(default=False, init=False)
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, name=f"asr-rest-{id(self)}", daemon=True)
+        self._thread.start()
+
+    def send_audio(self, frame: bytes) -> None:
+        if not self._stopping:
+            self._audio_q.put(frame)
+
+    def finish(self) -> None:
+        self._stopping = True
+        self._audio_q.put(None)
+
+    def _run(self) -> None:  # pragma: no cover - 线程体，转写与切句逻辑另有单测
+        self._post(ASREvent(EV_OPEN))  # 立即就绪：REST 模式无需握手
+        seg = _Segmenter(self.sample_rate)
+        try:
+            while True:
+                frame = self._audio_q.get()
+                if frame is None:
+                    for chunk, b, e in seg.flush():
+                        self._handle_segment(chunk, b, e)
+                    break
+                for chunk, b, e in seg.feed(frame):
+                    if not self._handle_segment(chunk, b, e):
+                        self._drain()
+                        break
+        except Exception as e:  # noqa: BLE001
+            logger.exception("rest transcriber crashed")
+            self._post(ASREvent(EV_ERROR, message=f"语音识别异常: {e}"))
+        finally:
+            self._post(ASREvent(EV_CLOSED))
+
+    def _handle_segment(self, chunk: list[bytes], begin_ms: int, end_ms: int) -> bool:
+        """转写一段音频。返回 False 表示鉴权失败、应当终止。"""
+        try:
+            text = self._transcribe_one(_pcm_to_wav(chunk, self.sample_rate))
+        except RuntimeError as e:
+            logger.error("rest transcribe failed: %s", e)
+            if self._fatal:
+                self._post(ASREvent(EV_ERROR, message=str(e)))
+                return False
+            self._post(ASREvent(EV_ERROR, message=f"一段语音转写失败：{e}（后续段落继续尝试）"))
+            return True
+        if text:
+            self._post(ASREvent(EV_SENTENCE, text=text, begin_ms=begin_ms, end_ms=end_ms))
+        return True
+
+    def _transcribe_one(self, wav_bytes: bytes) -> str:
+        """调用 OpenAI 兼容转写接口；复用 LLM 的平台地址与 Key。401/403 置 _fatal。"""
+        import httpx
+
+        base = (dbconfig.cfg("llm_base_url") or "").rstrip("/")
+        key = dbconfig.cfg("llm_api_key")
+        model = (dbconfig.cfg("asr_model") or "").strip()
+        if not base or not key:
+            self._fatal = True
+            raise RuntimeError("REST 转写未配置：请到 管理后台→系统配置 填写 LLM 平台地址与 Key（REST 模式复用同一平台），保存后下一场面试生效")
+        if not model:
+            self._fatal = True
+            raise RuntimeError("未配置转写模型：请到 管理后台→系统配置 设置「语音识别模型名」（如 qwen3-asr-flash-realtime）")
+
+        url = f"{base}/audio/transcriptions"
+        last_err: Exception | None = None
+        for attempt in range(2):  # 网络抖动重试一次
+            try:
+                resp = httpx.post(
+                    url,
+                    headers={"Authorization": f"Bearer {key}"},
+                    files={"file": ("seg.wav", wav_bytes, "audio/wav")},
+                    data={"model": model},
+                    timeout=60.0,
+                )
+                break
+            except httpx.HTTPError as e:
+                last_err = e
+                if attempt == 0:
+                    time.sleep(1)
+        else:
+            raise RuntimeError(f"转写请求失败：{last_err}")
+
+        if resp.status_code in (401, 403):
+            self._fatal = True
+            raise RuntimeError(f"转写鉴权失败（{resp.status_code}）：平台 API Key 无效或无权限，请到 管理后台→系统配置 检查")
+        if resp.status_code >= 400:
+            raise RuntimeError(f"转写接口返回 HTTP {resp.status_code}")
+        data = resp.json()
+        return (data.get("text") or "").strip()
+
+    def _drain(self) -> None:
+        """终止后丢弃积压帧。"""
+        while True:
+            try:
+                if self._audio_q.get_nowait() is None:
+                    break
+            except queue.Empty:
+                break
+
+    def _post(self, ev: ASREvent) -> None:
+        self.loop.call_soon_threadsafe(self.out_queue.put_nowait, ev)
+
+
+# 会话侧统一类型：两种 provider 任一
+ASRClient = ASRWorker | RestTranscriber
+
+
+def create_asr(loop: asyncio.AbstractEventLoop, out_queue: asyncio.Queue, sample_rate: int = 16000) -> ASRClient:
+    """按后台配置创建语音识别客户端（下一场面试生效）。"""
+    if (dbconfig.cfg("asr_provider") or "").strip() == "rest":
+        return RestTranscriber(loop=loop, out_queue=out_queue, sample_rate=sample_rate)
+    return ASRWorker(loop=loop, out_queue=out_queue, sample_rate=sample_rate)

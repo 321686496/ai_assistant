@@ -120,6 +120,45 @@ def test_scenario_crud_and_public_list():
         assert c.post("/api/admin/scenarios", headers=h2, json={}).status_code == 403
 
 
+def test_admin_configs_db_persist():
+    """系统配置：DB 覆盖 .env、密钥脱敏回显、普通用户 403、非法键忽略。"""
+    with _client() as c:
+        r = c.post("/api/auth/login", json={"email": "admin@test.com", "password": "admin12345"})
+        h = {"Authorization": f"Bearer {r.json()['token']}"}
+
+        # 保存配置（含密钥与普通项、一个非法键）
+        r = c.put("/api/admin/configs", headers=h, json={
+            "values": {"llm_model": "gpt-x-test", "dashscope_api_key": "sk-dbkey-1234567890", "hacker_key": "x"},
+        })
+        assert r.status_code == 200, r.text
+        assert set(r.json()["changed"]) == {"llm_model", "dashscope_api_key"}
+
+        # 读取：普通项回显明文，密钥脱敏且 is_set
+        rows = {row["key"]: row for row in c.get("/api/admin/configs", headers=h).json()}
+        assert rows["llm_model"]["value"] == "gpt-x-test"
+        assert rows["dashscope_api_key"]["is_set"] is True
+        assert "sk-dbkey-1234567890" not in rows["dashscope_api_key"]["value"]
+        assert "•" in rows["dashscope_api_key"]["value"]
+        assert "hacker_key" not in rows
+
+        # 解析器读到 DB 覆盖值（ASR/LLM 消费点使用）
+        from app.services import dbconfig
+        assert dbconfig.cfg("llm_model") == "gpt-x-test"
+        assert dbconfig.cfg("dashscope_api_key") == "sk-dbkey-1234567890"
+
+        # 普通用户 403
+        data = _register(c, "cfg-user@test.com")
+        h2 = {"Authorization": f"Bearer {data['token']}"}
+        assert c.get("/api/admin/configs", headers=h2).status_code == 403
+        assert c.put("/api/admin/configs", headers=h2, json={"values": {}}).status_code == 403
+
+        # 清除覆盖（空串）→ 回落环境默认（conftest 设置了 DASHSCOPE_API_KEY=test-key）
+        r = c.put("/api/admin/configs", headers=h, json={"values": {"llm_model": "", "dashscope_api_key": ""}})
+        assert r.status_code == 200
+        assert dbconfig.cfg("dashscope_api_key") == "test-key"
+        assert dbconfig.cfg("llm_model") == "deepseek-chat"  # Settings 默认
+
+
 def test_pay_flow_and_grant():
     with _client() as c:
         data = _register(c, "buyer@test.com")
