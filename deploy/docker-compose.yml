@@ -1,0 +1,65 @@
+# AI 面试助手生产编排：postgres + backend + web(Caddy 自动 HTTPS)
+# 数据全部落在 ./data（数据库 + 音频/SQLite），备份脚本针对该目录
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ai
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-pg}
+      POSTGRES_DB: ai_interview
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - ./data/pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ai -d ai_interview"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  backend:
+    build: ../backend
+    env_file: ../backend/.env
+    environment:
+      # 生产默认 PostgreSQL；如需 SQLite 单文件部署改为：
+      # sqlite+aiosqlite:////app/data/ai_interview.db （并可移除 postgres 服务）
+      DATABASE_URL: postgresql+asyncpg://ai:${POSTGRES_PASSWORD:-change-me-pg}@postgres:5432/ai_interview
+      DATA_DIR: /app/data
+      APP_HOST: 0.0.0.0
+      APP_PORT: 8000
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - ./data/app:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/healthz', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ..
+      dockerfile: web/Dockerfile
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      # 直接填域名（如 interview.example.com）即自动签发 HTTPS 证书；本地调试留空走 :80
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

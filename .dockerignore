@@ -1,0 +1,7 @@
+.git
+.trae
+backend
+data
+**/backups
+web/node_modules
+web/dist

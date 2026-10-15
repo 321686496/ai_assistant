@@ -1,0 +1,18 @@
+# AI 面试助手边缘入口：静态 SPA + API/WS 反代
+# SITE_ADDRESS 为域名时 Caddy 自动申请/续期 HTTPS 证书，并自动处理 WebSocket upgrade
+{$SITE_ADDRESS::80} {
+	encode gzip
+
+	# 后端：REST API、WebSocket、支付占位页
+	@backend path /api/* /ws/* /pay/*
+	handle @backend {
+		reverse_proxy backend:8000
+	}
+
+	# 前端 SPA：静态文件 + 路由回退
+	handle {
+		root * /srv/www
+		try_files {path} /index.html
+		file_server
+	}
+}
