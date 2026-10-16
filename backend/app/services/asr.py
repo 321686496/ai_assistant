@@ -275,20 +275,38 @@ class _Segmenter:
             self.sil = 0.0
         total = self._total_sec()
         if (self.sil >= self.silence_sec and total >= self.min_seg_sec) or total >= self.max_seg_sec:
-            return [self._emit()]
+            out = self._emit()
+            return [out] if out else []
         return []
 
     def flush(self) -> list[tuple[list[bytes], int, int]]:
         if self._total_sec() >= self.min_seg_sec:
-            return [self._emit()]
+            out = self._emit()
+            return [out] if out else []
         self.buf = []
         return []
 
-    def _emit(self) -> tuple[list[bytes], int, int]:
+    def _emit(self) -> tuple[list[bytes], int, int] | None:
         chunk, self.buf, self.sil = self.buf, [], 0.0
+        # 纯静音段直接丢弃：麦克风无声/未说话时不送转写，避免平台把静音转写成"嗯"
+        if max((_rms(f) for f in chunk), default=0.0) < self.silence_rms:
+            return None
         end_ms = self.total_ms
         begin_ms = end_ms - round(sum(len(f) // 2 for f in chunk) / self.sample_rate * 1000)
         return chunk, begin_ms, end_ms
+
+
+_FILLER_CHARS = set("嗯呃啊哦噢唔唉诶哈嘿emmo")  # 语气填充词字符集
+
+PARTIAL_INTERVAL_SEC = 2.0  # 说话中伪流式预览的转写间隔
+
+
+def _is_filler(text: str) -> bool:
+    """整段仅由语气填充词构成（如"嗯。"、"呃……啊"）视为无意义转写，不上屏。"""
+    import re
+
+    stripped = re.sub(r"[\s，。,.!！?？…、~～·]", "", text).lower()
+    return bool(stripped) and all(ch in _FILLER_CHARS for ch in stripped)
 
 
 @dataclass
@@ -319,15 +337,31 @@ class RestTranscriber:
     def _run(self) -> None:  # pragma: no cover - 线程体，转写与切句逻辑另有单测
         self._post(ASREvent(EV_OPEN))  # 立即就绪：REST 模式无需握手
         seg = _Segmenter(self.sample_rate)
+        last_partial_ms = -1e9
         try:
             while True:
                 frame = self._audio_q.get()
                 if frame is None:
                     for chunk, b, e in seg.flush():
-                        self._handle_segment(chunk, b, e)
+                        if not self._handle_segment(chunk, b, e):
+                            break
                     break
+                fatal = False
                 for chunk, b, e in seg.feed(frame):
                     if not self._handle_segment(chunk, b, e):
+                        fatal = True
+                        break
+                if fatal:
+                    self._drain()
+                    break
+                # 伪流式预览：说话中每 PARTIAL_INTERVAL_SEC 秒把当前积累音频转写一次，
+                # 以 asr_partial 推送前端实时显示；停顿定稿后由 utterance 替换。
+                if (
+                    seg.buf and seg._total_sec() >= 1.0
+                    and seg.total_ms - last_partial_ms >= PARTIAL_INTERVAL_SEC * 1000
+                ):
+                    last_partial_ms = seg.total_ms
+                    if not self._handle_partial(list(seg.buf)):
                         self._drain()
                         break
         except Exception as e:  # noqa: BLE001
@@ -335,6 +369,23 @@ class RestTranscriber:
             self._post(ASREvent(EV_ERROR, message=f"语音识别异常: {e}"))
         finally:
             self._post(ASREvent(EV_CLOSED))
+
+    def _handle_partial(self, chunk: list[bytes]) -> bool:
+        """说话中的预览转写（不定稿、不入库）。返回 False 表示鉴权失败应终止。"""
+        try:
+            text = self._transcribe_one(_pcm_to_wav(chunk, self.sample_rate))
+        except RuntimeError as e:
+            logger.warning("partial transcribe failed: %s", e)
+            if self._fatal:
+                self._post(ASREvent(EV_ERROR, message=str(e)))
+                return False
+            return True  # 网络抖动：预览失败静默，定稿时仍会转写
+        except Exception as e:  # noqa: BLE001
+            logger.debug("partial transcribe skipped: %s", e)
+            return True
+        if text and not _is_filler(text):
+            self._post(ASREvent(EV_PARTIAL, text=text))
+        return True
 
     def _handle_segment(self, chunk: list[bytes], begin_ms: int, end_ms: int) -> bool:
         """转写一段音频。返回 False 表示鉴权失败、应当终止。"""
@@ -347,7 +398,7 @@ class RestTranscriber:
                 return False
             self._post(ASREvent(EV_ERROR, message=f"一段语音转写失败：{e}（后续段落继续尝试）"))
             return True
-        if text:
+        if text and not _is_filler(text):
             self._post(ASREvent(EV_SENTENCE, text=text, begin_ms=begin_ms, end_ms=end_ms))
         return True
 

@@ -210,6 +210,24 @@ def test_rms_and_segmenter():
     seg2.feed(quiet)  # 0.05s 噪声
     assert seg2.flush() == []  # 不足最短段长，丢弃
 
+    seg3 = _Segmenter()
+    outs3 = []
+    for _ in range(10):  # 0.5s
+        outs3 += seg3.feed(quiet)
+    for _ in range(8):  # +0.4s 静音 → 静音累计 0.9s 触发切段
+        outs3 += seg3.feed(quiet)
+    assert outs3 == []  # 纯静音段丢弃：不发转写请求，避免"嗯"刷屏
+
+
+def test_is_filler():
+    from app.services.asr import _is_filler
+
+    assert _is_filler("嗯。")
+    assert _is_filler("呃，嗯……啊")
+    assert not _is_filler("嗯，我最熟悉的是 Python")
+    assert not _is_filler("内存管理与指针")
+    assert not _is_filler("")
+
 
 def test_asr_provider_factory(monkeypatch):
     from app.services import asr as asr_mod
@@ -219,6 +237,55 @@ def test_asr_provider_factory(monkeypatch):
     assert isinstance(asr_mod.create_asr(loop=None, out_queue=None), asr_mod.RestTranscriber)
     monkeypatch.setattr(dbconfig, "_cache", {})
     assert isinstance(asr_mod.create_asr(loop=None, out_queue=None), asr_mod.ASRWorker)
+
+
+def _rt_with_loop(monkeypatch, transcribe):
+    """构造带独立事件循环的 RestTranscriber，stub 掉真实转写调用。"""
+    import asyncio
+    import threading
+
+    from app.services.asr import RestTranscriber
+
+    loop = asyncio.new_event_loop()
+    threading.Thread(target=loop.run_forever, daemon=True).start()
+    rt = RestTranscriber(loop=loop, out_queue=asyncio.Queue())
+    monkeypatch.setattr(rt, "_transcribe_one", transcribe)
+    return rt, loop
+
+
+def _drain(loop, q):
+    import asyncio
+
+    async def _collect():
+        evs = []
+        while not q.empty():
+            evs.append(await q.get())
+        return evs
+
+    return asyncio.run_coroutine_threadsafe(_collect(), loop).result(timeout=5)
+
+
+def test_handle_partial(monkeypatch):
+    from app.services.asr import EV_ERROR, EV_PARTIAL, RestTranscriber
+
+    rt, loop = _rt_with_loop(monkeypatch, lambda wav: "我熟悉的是分布式存储")
+    assert rt._handle_partial([b"\x00\x00" * 100]) is True
+    evs = _drain(loop, rt.out_queue)
+    assert any(e.type == EV_PARTIAL and "分布式存储" in e.text for e in evs)
+
+    rt2, loop2 = _rt_with_loop(monkeypatch, lambda wav: "嗯。")
+    assert rt2._handle_partial([b"\x00\x00" * 100]) is True
+    assert all(e.type != EV_PARTIAL for e in _drain(loop2, rt2.out_queue))  # 填充词预览不上屏
+
+    def _fatal(wav):
+        rt3._fatal = True
+        raise RuntimeError("转写鉴权失败（401）")
+
+    rt3, loop3 = _rt_with_loop(monkeypatch, _fatal)
+    assert rt3._handle_partial([b"\x00\x00" * 100]) is False
+    assert any(e.type == EV_ERROR for e in _drain(loop3, rt3.out_queue))
+    for lp in (loop, loop2, loop3):
+        lp.call_soon_threadsafe(lp.stop)
 
 
 def test_password_and_jwt():
