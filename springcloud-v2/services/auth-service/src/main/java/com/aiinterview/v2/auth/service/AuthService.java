@@ -88,7 +88,8 @@ public class AuthService {
 
     private UserView toView(UserAccount account) {
         try {
-            UserProfileClient.ProfilePayload profile = profileClient.profile(account.getId());
+            // user-service 内部接口统一返回 ApiResponse 包装，需取 data 再映射
+            UserProfileClient.ProfilePayload profile = profileClient.profile(account.getId()).data();
             if (profile != null) {
                 return new UserView(profile.id(), profile.email(), profile.nickname(), account.getRole(),
                         profile.plan(), profile.planExpiresAt(), profile.quotaMinutes(),

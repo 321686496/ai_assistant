@@ -1,5 +1,6 @@
 package com.aiinterview.v2.auth.client;
 
+import com.aiinterview.v2.common.api.ApiResponse;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -18,7 +19,7 @@ public interface UserProfileClient {
     void sync(@RequestBody ProfileSyncCommand command);
 
     @GetMapping("/{id}")
-    ProfilePayload profile(@PathVariable("id") String id);
+    ApiResponse<ProfilePayload> profile(@PathVariable("id") String id);
 
     record ProfileSyncCommand(String userId, String email, String nickname, String role) {
     }
