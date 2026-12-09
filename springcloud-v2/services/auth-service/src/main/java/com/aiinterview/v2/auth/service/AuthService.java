@@ -41,8 +41,10 @@ public class AuthService {
         if (repository.existsByEmail(normalizedEmail)) {
             throw BusinessException.conflict("EMAIL_EXISTS", "该邮箱已被注册");
         }
+        // 昵称可选：留空时默认取邮箱前缀，与原版行为一致
+        String resolvedNickname = resolveNickname(nickname, normalizedEmail);
         UserAccount account = new UserAccount(UUID.randomUUID().toString(), normalizedEmail,
-                passwordEncoder.encode(password), nickname.trim(), DEFAULT_ROLE, Instant.now());
+                passwordEncoder.encode(password), resolvedNickname, DEFAULT_ROLE, Instant.now());
         try {
             repository.saveAndFlush(account);
         } catch (DataIntegrityViolationException e) {
@@ -100,5 +102,16 @@ public class AuthService {
 
     private String normalize(String email) {
         return email.trim().toLowerCase(Locale.ROOT);
+    }
+
+    /** 昵称为空时取邮箱前缀兜底，并限制在数据库字段长度内 */
+    private String resolveNickname(String nickname, String normalizedEmail) {
+        String resolved = (nickname == null || nickname.isBlank())
+                ? normalizedEmail.split("@")[0]
+                : nickname.trim();
+        if (resolved.length() > 60) {
+            resolved = resolved.substring(0, 60);
+        }
+        return resolved;
     }
 }
