@@ -1,0 +1,45 @@
+spring:
+  application:
+    name: auth-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/aiinterview}
+    username: ${DB_USERNAME:aiinterview}
+    password: ${DB_PASSWORD:aiinterview}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: auth
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: ${FLYWAY_ENABLED:true}
+    schemas: auth
+    default-schema: auth
+    create-schemas: true
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:nacos}
+
+ai:
+  security:
+    jwt-secret: ${JWT_SECRET:dev-only-secret-change-me-please}
+    jwt-ttl: ${JWT_TTL:12h}
+    gateway-secret: ${GATEWAY_SIGNATURE_SECRET:dev-only-secret-change-me-please}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+server:
+  port: ${SERVER_PORT:8081}

@@ -1,0 +1,207 @@
+package com.aiinterview.v2.user.service;
+
+import com.aiinterview.v2.common.error.BusinessException;
+import com.aiinterview.v2.user.dto.AdminUpdateRequest;
+import com.aiinterview.v2.user.dto.DebitRequest;
+import com.aiinterview.v2.user.dto.GrantRequest;
+import com.aiinterview.v2.user.dto.PageView;
+import com.aiinterview.v2.user.dto.ProfileSyncRequest;
+import com.aiinterview.v2.user.dto.ProfileView;
+import com.aiinterview.v2.user.dto.QuotaView;
+import com.aiinterview.v2.user.dto.UsageLogView;
+import com.aiinterview.v2.user.entity.QuotaOperation;
+import com.aiinterview.v2.user.entity.UsageLog;
+import com.aiinterview.v2.user.entity.UserProfile;
+import com.aiinterview.v2.user.repository.QuotaOperationRepository;
+import com.aiinterview.v2.user.repository.UsageLogRepository;
+import com.aiinterview.v2.user.repository.UserProfileRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * 额度账户的唯一数据源：注册建档、扣减、退款、套餐发放全部在这里完成。
+ * 扣减使用行级锁 + 幂等表，保证并发与重试都不会重复扣费。
+ */
+@Service
+public class QuotaService {
+
+    public static final int FREE_MINUTES = 30;
+    public static final int FREE_CREDITS = 3;
+
+    private final UserProfileRepository profiles;
+    private final QuotaOperationRepository operations;
+    private final UsageLogRepository usageLogs;
+
+    public QuotaService(UserProfileRepository profiles, QuotaOperationRepository operations,
+                        UsageLogRepository usageLogs) {
+        this.profiles = profiles;
+        this.operations = operations;
+        this.usageLogs = usageLogs;
+    }
+
+    @Transactional
+    public ProfileView sync(ProfileSyncRequest request) {
+        profiles.upsert(request.userId(), nullToEmpty(request.email()), nullToEmpty(request.nickname()),
+                request.isAdmin(), FREE_MINUTES, FREE_CREDITS);
+        return ProfileView.of(require(request.userId()));
+    }
+
+    @Transactional
+    public ProfileView profile(String userId) {
+        return ProfileView.of(loadOrCreate(userId));
+    }
+
+    @Transactional
+    public ProfileView rename(String userId, String nickname) {
+        UserProfile profile = loadOrCreate(userId);
+        profile.rename(nickname);
+        return ProfileView.of(profile);
+    }
+
+    @Transactional
+    public void assertCanStart(String userId) {
+        UserProfile profile = loadOrCreate(userId);
+        if (!profile.isActive()) {
+            throw BusinessException.forbidden("账号已被停用");
+        }
+        if (profile.getQuotaMinutes() <= 0) {
+            throw BusinessException.paymentRequired("QUOTA_EXHAUSTED", "面试额度已用完，请购买套餐后再开始");
+        }
+    }
+
+    @Transactional
+    public QuotaView debit(String userId, DebitRequest request) {
+        UserProfile profile = lockOrCreate(userId);
+        Optional<QuotaOperation> previous = operations.findById(request.operationId());
+        if (previous.isPresent()) {
+            return QuotaView.of(previous.get());
+        }
+        if (!profile.isActive()) {
+            throw BusinessException.forbidden("账号已被停用");
+        }
+        if (profile.getQuotaMinutes() < request.minutes() || profile.getReportCredits() < request.credits()) {
+            throw BusinessException.paymentRequired("INSUFFICIENT_QUOTA", "可用额度不足");
+        }
+        profile.applyDebit(request.minutes(), request.credits());
+        QuotaOperation operation = new QuotaOperation(request.operationId(), userId, "DEBIT",
+                request.minutes(), request.credits(), profile.getQuotaMinutes(), profile.getReportCredits());
+        operations.save(operation);
+        usageLogs.save(new UsageLog(userId, "DEBIT", request.minutes(), request.credits(),
+                profile.getQuotaMinutes(), profile.getReportCredits(), request.operationId(), request.note()));
+        return QuotaView.of(operation);
+    }
+
+    @Transactional
+    public QuotaView refund(String userId, DebitRequest request) {
+        UserProfile profile = lockOrCreate(userId);
+        Optional<QuotaOperation> previous = operations.findById(request.operationId());
+        if (previous.isPresent()) {
+            return QuotaView.of(previous.get());
+        }
+        profile.applyGrant(null, null, request.minutes(), request.credits());
+        QuotaOperation operation = new QuotaOperation(request.operationId(), userId, "REFUND",
+                request.minutes(), request.credits(), profile.getQuotaMinutes(), profile.getReportCredits());
+        operations.save(operation);
+        usageLogs.save(new UsageLog(userId, "REFUND", request.minutes(), request.credits(),
+                profile.getQuotaMinutes(), profile.getReportCredits(), request.operationId(), request.note()));
+        return QuotaView.of(operation);
+    }
+
+    @Transactional
+    public ProfileView grant(GrantRequest request) {
+        UserProfile profile = lockOrCreate(request.userId());
+        String operationId = "grant:" + request.refId();
+        if (operations.findById(operationId).isPresent()) {
+            return ProfileView.of(profile);
+        }
+        Instant expiresAt = null;
+        if (request.durationDays() != null && request.durationDays() > 0) {
+            Instant base = Optional.ofNullable(profile.getPlanExpiresAt())
+                    .filter(expires -> expires.isAfter(Instant.now()))
+                    .orElseGet(Instant::now);
+            expiresAt = base.plus(request.durationDays(), ChronoUnit.DAYS);
+        }
+        profile.applyGrant(request.plan(), expiresAt, request.minutes(), request.credits());
+        operations.save(new QuotaOperation(operationId, request.userId(), "GRANT", -request.minutes(),
+                -request.credits(), profile.getQuotaMinutes(), profile.getReportCredits()));
+        usageLogs.save(new UsageLog(request.userId(), "GRANT", request.minutes(), request.credits(),
+                profile.getQuotaMinutes(), profile.getReportCredits(), request.refId(),
+                "套餐发放：" + request.plan()));
+        return ProfileView.of(profile);
+    }
+
+    @Transactional
+    public ProfileView adminUpdate(String userId, AdminUpdateRequest request) {
+        UserProfile profile = lockOrCreate(userId);
+        Instant expiresAt = null;
+        if (request.durationDays() != null && request.durationDays() > 0) {
+            expiresAt = Instant.now().plus(request.durationDays(), ChronoUnit.DAYS);
+        }
+        profile.updateAdminFields(request.plan(), expiresAt, request.quotaMinutes(), request.reportCredits(),
+                request.active());
+        return ProfileView.of(profile);
+    }
+
+    @Transactional(readOnly = true)
+    public PageView<ProfileView> search(String keyword, int page, int size) {
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.min(Math.max(size, 1), 100);
+        Page<UserProfile> result = profiles.search(keyword == null ? "" : keyword,
+                PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "createdAt")));
+        return new PageView<>(result.getContent().stream().map(ProfileView::of).toList(),
+                result.getTotalElements(), safePage, safeSize);
+    }
+
+    @Transactional(readOnly = true)
+    public List<UsageLogView> usageLogs(String userId, int limit) {
+        int safeLimit = Math.min(Math.max(limit, 1), 200);
+        return usageLogs.findByUserIdOrderByCreatedAtDesc(userId, PageRequest.of(0, safeLimit))
+                .stream().map(UsageLogView::of).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> stats() {
+        return Map.of(
+                "totalUsers", profiles.count(),
+                "activeUsers", profiles.countByActiveTrue(),
+                "debitedMinutes", usageLogs.sumDebitedMinutes(),
+                "debitedCredits", usageLogs.sumDebitedCredits());
+    }
+
+    private UserProfile require(String userId) {
+        return profiles.findById(userId)
+                .orElseThrow(() -> BusinessException.notFound("PROFILE_NOT_FOUND", "用户不存在"));
+    }
+
+    private UserProfile loadOrCreate(String userId) {
+        Optional<UserProfile> existing = profiles.findById(userId);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        profiles.upsert(userId, "", "", false, FREE_MINUTES, FREE_CREDITS);
+        return require(userId);
+    }
+
+    private UserProfile lockOrCreate(String userId) {
+        Optional<UserProfile> locked = profiles.findForUpdate(userId);
+        if (locked.isPresent()) {
+            return locked.get();
+        }
+        profiles.upsert(userId, "", "", false, FREE_MINUTES, FREE_CREDITS);
+        return profiles.findForUpdate(userId)
+                .orElseThrow(() -> BusinessException.notFound("PROFILE_NOT_FOUND", "用户不存在"));
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
+    }
+}

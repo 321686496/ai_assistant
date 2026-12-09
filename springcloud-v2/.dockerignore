@@ -1,0 +1,9 @@
+# Java 服务镜像构建上下文（仓库根 springcloud-v2）
+.git
+.gitignore
+.env
+**/target
+**/.idea
+web
+mobile
+deploy/data

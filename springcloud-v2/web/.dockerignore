@@ -1,0 +1,7 @@
+# Web 镜像构建上下文
+node_modules
+.next
+out
+.env*
+Dockerfile
+.dockerignore

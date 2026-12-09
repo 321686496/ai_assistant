@@ -1,0 +1,139 @@
+package com.aiinterview.v2.interview.ai;
+
+import com.aiinterview.v2.common.api.ApiResponse;
+import com.aiinterview.v2.interview.client.AiClient;
+import com.aiinterview.v2.interview.client.AiClient.AnswerCommand;
+import com.aiinterview.v2.interview.client.AiClient.AnswerResult;
+import com.aiinterview.v2.interview.client.AiClient.JudgeCommand;
+import com.aiinterview.v2.interview.client.AiClient.JudgeResult;
+import com.aiinterview.v2.interview.entity.Answer;
+import com.aiinterview.v2.interview.entity.Utterance;
+import com.aiinterview.v2.interview.repository.AnswerRepository;
+import com.aiinterview.v2.interview.ws.InterviewSession;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 实时参考回答：判断最近发言是否为问题，是则调用 AI 生成答案并流式下发。
+ * 通过短延迟去抖，避免每句话都触发一次判定。
+ */
+@Component
+public class Coach {
+
+    private static final Logger log = LoggerFactory.getLogger(Coach.class);
+    private static final int DELTA_SIZE = 24;
+
+    private final AiClient aiClient;
+    private final AnswerRepository answers;
+    private final ObjectMapper objectMapper;
+    private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2, runnable -> {
+        Thread thread = new Thread(runnable, "coach-scheduler");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    public Coach(AiClient aiClient, AnswerRepository answers, ObjectMapper objectMapper) {
+        this.aiClient = aiClient;
+        this.answers = answers;
+        this.objectMapper = objectMapper;
+    }
+
+    /**
+     * 去抖后触发一次判定；同一会话只保留最后一个待执行任务。
+     */
+    public void schedule(InterviewSession session) {
+        if (session.ended() || session.paused()) {
+            return;
+        }
+        session.coachTask(scheduler.schedule(() -> trigger(session), 700, TimeUnit.MILLISECONDS));
+    }
+
+    public void askNow(InterviewSession session) {
+        scheduler.execute(() -> trigger(session));
+    }
+
+    private void trigger(InterviewSession session) {
+        if (session.ended() || session.paused()) {
+            return;
+        }
+        List<Utterance> recent = session.recentUtterances(8);
+        List<String> lines = new ArrayList<>();
+        List<String> refs = new ArrayList<>();
+        for (Utterance utterance : recent) {
+            if ("interviewer".equals(utterance.getSpeaker()) || utterance.getText().isBlank()) {
+                continue;
+            }
+            lines.add(utterance.getText());
+            refs.add(utterance.getId());
+        }
+        if (lines.isEmpty()) {
+            return;
+        }
+        String transcript = String.join("\n", lines);
+        try {
+            ApiResponse<JudgeResult> judged = aiClient.judge(new JudgeCommand(transcript));
+            JudgeResult result = judged == null || !judged.success() ? null : judged.data();
+            if (result == null || !result.question() || result.questionText() == null
+                    || result.questionText().isBlank()) {
+                return;
+            }
+            answer(session, result.questionText(), refs);
+        } catch (Exception e) {
+            log.warn("问题判定失败 session={}: {}", session.interviewId(), e.getMessage());
+            session.send("judge_failed", Map.of("message", "AI 判定暂不可用"));
+        }
+    }
+
+    private void answer(InterviewSession session, String question, List<String> refs) {
+        String answerId = UUID.randomUUID().toString().replace("-", "");
+        Map<String, Object> start = new LinkedHashMap<>();
+        start.put("answer_id", answerId);
+        start.put("question_text", question);
+        start.put("question_refs", refs);
+        session.send("answer_start", start);
+
+        try {
+            ApiResponse<AnswerResult> response = aiClient.answer(new AnswerCommand(question, "", 800));
+            AnswerResult result = response == null || !response.success() ? null : response.data();
+            if (result == null || result.answer() == null) {
+                session.send("error", Map.of("code", "ANSWER_FAILED", "message", "AI 回答失败"));
+                return;
+            }
+            String text = result.answer();
+            for (int index = 0; index < text.length(); index += DELTA_SIZE) {
+                String delta = text.substring(index, Math.min(text.length(), index + DELTA_SIZE));
+                Map<String, Object> event = new LinkedHashMap<>();
+                event.put("answer_id", answerId);
+                event.put("delta", delta);
+                session.send("answer_delta", event);
+                Thread.sleep(25);
+            }
+            String ragRefs = objectMapper.writeValueAsString(result.ragRefs() == null ? List.of() : result.ragRefs());
+            Map<String, Object> done = new LinkedHashMap<>();
+            done.put("answer_id", answerId);
+            done.put("answer_text", text);
+            done.put("rag_refs", objectMapper.readTree(ragRefs));
+            session.send("answer_done", done);
+
+            answers.save(new Answer(answerId, session.interviewId(),
+                    objectMapper.writeValueAsString(refs), question, text, ragRefs, 0, Instant.now()));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            log.warn("生成参考回答失败 session={}: {}", session.interviewId(), e.getMessage());
+            session.send("error", Map.of("code", "ANSWER_FAILED", "message", "AI 回答暂不可用"));
+        }
+    }
+}

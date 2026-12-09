@@ -1,0 +1,59 @@
+server:
+  port: ${SERVER_PORT:8084}
+
+spring:
+  application:
+    name: ai-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/aiinterview}
+    username: ${DB_USERNAME:aiinterview}
+    password: ${DB_PASSWORD:aiinterview}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: ai
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    create-schemas: true
+    schemas: ai
+    default-schema: ai
+    locations: classpath:db/migration
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:nacos}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+ai:
+  security:
+    jwt-secret: ${JWT_SECRET:dev-only-secret-change-me-please}
+    gateway-secret: ${GATEWAY_SIGNATURE_SECRET:dev-only-secret-change-me-please}
+    internal-token: ${INTERNAL_TOKEN:dev-only-secret-change-me-please}
+  llm:
+    # 兼容 OpenAI 协议的任意网关（OpenAI / DeepSeek / 通义 / 本地 vLLM 等）
+    base-url: ${AI_BASE_URL:https://api.openai.com/v1}
+    api-key: ${AI_API_KEY:}
+    chat-model: ${AI_CHAT_MODEL:gpt-4o-mini}
+    answer-model: ${AI_ANSWER_MODEL:gpt-4o-mini}
+    judge-model: ${AI_JUDGE_MODEL:gpt-4o-mini}
+    asr-model: ${AI_ASR_MODEL:whisper-1}
+    embedding-model: ${AI_EMBED_MODEL:text-embedding-3-small}
+    timeout: ${AI_TIMEOUT:60s}

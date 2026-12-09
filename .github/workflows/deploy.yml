@@ -1,0 +1,63 @@
+name: deploy-v2
+
+# 推送 master 后由 GitHub 触发，服务器从 Gitee 拉取同一提交并部署
+on:
+  push:
+    branches: [master]
+    paths:
+      - "springcloud-v2/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "要部署的提交 SHA（留空则使用触发提交）"
+        required: false
+        default: ""
+
+concurrency:
+  group: deploy-v2
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 解析目标提交
+        id: target
+        env:
+          INPUT_SHA: ${{ github.event.inputs.sha }}
+        run: |
+          SHA="${INPUT_SHA:-${{ github.sha }}}"
+          if ! echo "$SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "提交 SHA 不合法：$SHA" >&2
+            exit 1
+          fi
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "部署提交：$SHA"
+
+      - name: 配置 SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: 触发服务器部署
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_SCRIPT: ${{ secrets.DEPLOY_SCRIPT }}
+          TARGET_SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          PORT="${DEPLOY_PORT:-22}"
+          SCRIPT="${DEPLOY_SCRIPT:-/opt/ai-interview-v2/deploy.sh}"
+          ssh -i ~/.ssh/deploy_key -p "$PORT" \
+            -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            "bash '$SCRIPT' '$TARGET_SHA'"

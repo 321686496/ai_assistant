@@ -1,0 +1,68 @@
+spring:
+  application:
+    name: interview-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/aiinterview}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+    hikari:
+      maximum-pool-size: 16
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: interview
+        jdbc:
+          time_zone: Asia/Shanghai
+  flyway:
+    enabled: true
+    create-schemas: true
+    schemas: interview
+    locations: classpath:db/migration
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:nacos}
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 3000
+            read-timeout: 30000
+  servlet:
+    multipart:
+      max-file-size: 64MB
+      max-request-size: 64MB
+server:
+  port: ${SERVER_PORT:8083}
+ai:
+  security:
+    jwt-secret: ${JWT_SECRET:dev-only-secret-change-me-please}
+    jwt-ttl: ${JWT_TTL:12h}
+    gateway-secret: ${GATEWAY_SECRET:dev-only-secret-change-me-please}
+    internal-token: ${INTERNAL_TOKEN:dev-only-secret-change-me-please}
+  storage:
+    audio-dir: ${AUDIO_DIR:./data/audio}
+  interview:
+    # 断线后等待重连的时间，超时自动收尾
+    keepalive: ${SESSION_KEEPALIVE:2m}
+    # 每次送 ASR 的音频切片长度
+    asr-chunk-seconds: ${ASR_CHUNK_SECONDS:6}
+    # 没有可用 ASR 服务时是否记录占位转写
+    asr-enabled: ${ASR_ENABLED:true}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+logging:
+  pattern:
+    level: "%5p [${spring.application.name:},%X{traceId:-}]"

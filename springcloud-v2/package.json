@@ -1,0 +1,24 @@
+{
+  "name": "ai-interview-monorepo",
+  "version": "2.0.0",
+  "private": true,
+  "workspaces": [
+    "web"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w web",
+    "build": "npm run build -w web",
+    "lint": "npm run lint -w web",
+    "start": "npm run start -w web",
+    "java:build": "mvn -B -f pom.xml package -DskipTests",
+    "java:test": "mvn -B -f pom.xml test",
+    "java:validate": "mvn -B -f pom.xml validate",
+    "mobile:pub": "cd mobile && flutter pub get",
+    "mobile:analyze": "flutter analyze mobile",
+    "compose:up": "docker compose --env-file deploy/.env -f deploy/docker-compose.yml up -d",
+    "compose:down": "docker compose --env-file deploy/.env -f deploy/docker-compose.yml down"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

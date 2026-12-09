@@ -1,0 +1,79 @@
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:nacos}
+    gateway:
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOriginPatterns: "*"
+            allowedMethods: "*"
+            allowedHeaders: "*"
+            allowCredentials: true
+            maxAge: 3600
+      default-filters:
+        - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials, RETAIN_FIRST
+      routes:
+        - id: auth-service
+          uri: lb://auth-service
+          predicates:
+            - Path=/api/v2/auth/**
+        - id: user-service
+          uri: lb://user-service
+          predicates:
+            - Path=/api/v2/users/**
+        - id: interview-service
+          uri: lb://interview-service
+          predicates:
+            - Path=/api/v2/interviews/**
+        - id: scenario-service
+          uri: lb://interview-service
+          predicates:
+            - Path=/api/v2/scenarios/**
+        - id: ai-service
+          uri: lb://ai-service
+          predicates:
+            - Path=/api/v2/ai/**
+        - id: knowledge-service
+          uri: lb://knowledge-service
+          predicates:
+            - Path=/api/v2/knowledge/**
+        - id: report-service
+          uri: lb://report-service
+          predicates:
+            - Path=/api/v2/reports/**
+        - id: payment-service
+          uri: lb://payment-service
+          predicates:
+            - Path=/api/v2/payments/**
+        - id: admin-service
+          uri: lb://admin-service
+          predicates:
+            - Path=/api/v2/admin/**
+        - id: interview-websocket
+          uri: lb:ws://interview-service
+          predicates:
+            - Path=/ws/interview/**
+
+ai:
+  security:
+    jwt-secret: ${JWT_SECRET:dev-only-secret-change-me-please}
+    jwt-ttl: ${JWT_TTL:12h}
+    gateway-secret: ${GATEWAY_SIGNATURE_SECRET:dev-only-secret-change-me-please}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+server:
+  port: ${SERVER_PORT:8080}

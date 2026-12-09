@@ -1,0 +1,49 @@
+server:
+  port: ${SERVER_PORT:8088}
+
+spring:
+  application:
+    name: admin-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/aiinterview}
+    username: ${DB_USERNAME:aiinterview}
+    password: ${DB_PASSWORD:aiinterview}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: admin
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    create-schemas: true
+    schemas: admin
+    default-schema: admin
+    locations: classpath:db/migration
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:nacos}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+ai:
+  security:
+    jwt-secret: ${JWT_SECRET:dev-only-secret-change-me-please}
+    gateway-secret: ${GATEWAY_SIGNATURE_SECRET:dev-only-secret-change-me-please}
+    internal-token: ${INTERNAL_TOKEN:dev-only-secret-change-me-please}

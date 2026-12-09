@@ -1,0 +1,74 @@
+server:
+  port: ${SERVER_PORT:8085}
+
+spring:
+  application:
+    name: knowledge-service
+  servlet:
+    multipart:
+      max-file-size: ${KB_MAX_FILE_SIZE:10MB}
+      max-request-size: ${KB_MAX_REQUEST_SIZE:12MB}
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/aiinterview}
+    username: ${DB_USERNAME:aiinterview}
+    password: ${DB_PASSWORD:aiinterview}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: knowledge
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: ${FLYWAY_ENABLED:true}
+    create-schemas: true
+    schemas: knowledge
+    default-schema: knowledge
+    locations: classpath:db/migration
+  rabbitmq:
+    addresses: ${RABBITMQ_ADDRESSES:localhost:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:nacos}
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 3000
+            read-timeout: 60000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+ai:
+  security:
+    jwt-secret: ${JWT_SECRET:dev-only-secret-change-me-please}
+    gateway-secret: ${GATEWAY_SIGNATURE_SECRET:dev-only-secret-change-me-please}
+    internal-token: ${INTERNAL_TOKEN:dev-only-secret-change-me-please}
+  mq:
+    enabled: ${MQ_ENABLED:false}
+    exchange: ai.events
+    knowledge-queue: knowledge.index
+  knowledge:
+    chunk-size: ${KB_CHUNK_SIZE:500}
+    chunk-overlap: ${KB_CHUNK_OVERLAP:80}
+    top-k: ${KB_TOP_K:4}
+    min-score: ${KB_MIN_SCORE:0.12}
+    max-chunks-per-doc: ${KB_MAX_CHUNKS_PER_DOC:400}
+    retrieval-mode: ${KB_RETRIEVAL_MODE:auto}

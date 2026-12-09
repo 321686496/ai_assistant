@@ -1,24 +1,52 @@
-# 密钥与环境
+# 环境与密钥
 .env
-backend/.env
-deploy/.env
+original/backend/.env
+original/deploy/.env
+springcloud-v2/.env
+springcloud-v2/deploy/.env
 
 # Python
 __pycache__/
 *.pyc
 .venv/
 .pytest_cache/
+original/**/__pycache__/
+original/**/*.pyc
+original/**/.venv/
+original/**/.pytest_cache/
 
 # Node
 node_modules/
-web/dist/
+original/web/node_modules/
+original/web/dist/
+springcloud-v2/node_modules/
+springcloud-v2/web/node_modules/
+springcloud-v2/web/.next/
+springcloud-v2/web/out/
+
+# Flutter 与 Java 构建产物
+original/mobile/.dart_tool/
+original/mobile/build/
+springcloud-v2/mobile/.dart_tool/
+springcloud-v2/mobile/build/
+springcloud-v2/**/target/
 
 # 运行数据与备份
 data/
 backups/
-deploy/data/
-deploy/backups/
+original/deploy/data/
+original/deploy/backups/
+springcloud-v2/deploy/data/
+springcloud-v2/deploy/backups/
 
 # IDE / 系统
 .trae/
 .DS_Store
+hs_err_pid*.log
+replay_pid*.log
+
+# 本地服务器信息（含主机地址与部署路径，不入库）
+scripts/server-info.json
+# CI 部署私钥（仅保存在本机，用于粘贴到 GitHub Secrets）
+scripts/ci_deploy_key
+scripts/ci_deploy_key.pub
