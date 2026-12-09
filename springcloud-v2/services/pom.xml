@@ -92,7 +92,7 @@
           </execution>
         </executions>
       </plugin>
-      <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.14.1</version><configuration><release>${maven.compiler.release}</release></configuration></plugin>
+      <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.14.1</version><configuration><release>${maven.compiler.release}</release><!-- Spring 6.1+ 依赖 -parameters 反射获取参数名，未开启会导致 @PathVariable/@RequestParam 绑定失败 --><parameters>true</parameters></configuration></plugin>
       <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version></plugin>
     </plugins></pluginManagement>
   </build>
