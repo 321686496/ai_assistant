@@ -70,6 +70,13 @@
       </dependency>
     </dependencies>
   </dependencyManagement>
+  <!-- Spring Cloud 2025 不再由注册中心 starter 传递负载均衡器，这里为所有服务统一引入，Feign 与 lb:// 路由才会生效 -->
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework.cloud</groupId>
+      <artifactId>spring-cloud-starter-loadbalancer</artifactId>
+    </dependency>
+  </dependencies>
   <build>
     <pluginManagement><plugins>
       <!-- 使用 BOM 而非 starter-parent 时，repackage 不会自动绑定到 package 阶段，这里显式绑定，产出可执行 jar -->
