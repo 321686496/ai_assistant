@@ -61,6 +61,27 @@ DEPLOY_DIR="$REPO_DIR/springcloud-v2/deploy"
 COMPOSE_FILE="$DEPLOY_DIR/docker-compose.yml"
 COMPOSE=(docker compose --env-file "$ENV_FILE" -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE")
 
+# 国内服务器直连 Docker Hub 容易超时：先经镜像加速站拉取基础镜像，再打回 compose 使用的标准标签
+INFRA_REGISTRY="${INFRA_REGISTRY:-docker.m.daocloud.io}"
+pull_infra_image() {
+  local full="$1" short="$2"
+  if docker image inspect "$short" >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "[deploy] 拉取基础镜像 $short（经由 $INFRA_REGISTRY）"
+  if docker pull "$full"; then
+    docker tag "$full" "$short"
+  else
+    echo "[deploy] 警告：$short 拉取失败，稍后由 compose 再尝试" >&2
+  fi
+}
+pull_infra_image "$INFRA_REGISTRY/library/postgres:17-alpine" postgres:17-alpine
+pull_infra_image "$INFRA_REGISTRY/library/redis:7-alpine" redis:7-alpine
+pull_infra_image "$INFRA_REGISTRY/minio/minio:latest" minio/minio:latest
+pull_infra_image "$INFRA_REGISTRY/library/rabbitmq:4-management-alpine" rabbitmq:4-management-alpine
+pull_infra_image "$INFRA_REGISTRY/nacos/nacos-server:v3.1.1" nacos/nacos-server:v3.1.1
+pull_infra_image "$INFRA_REGISTRY/library/caddy:2-alpine" caddy:2-alpine
+
 echo "[deploy] 构建镜像（标签：$COMMIT_SHA）"
 export V2_IMAGE_TAG="$COMMIT_SHA"
 "${COMPOSE[@]}" build

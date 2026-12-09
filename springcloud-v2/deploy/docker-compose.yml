@@ -52,6 +52,9 @@ services:
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-change-me}"]
+    environment:
+      # 供健康检查使用，避免与 command 中的密码不一致
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-change-me}
     ports:
       - "${REDIS_PORT:-6379}:6379"
     volumes:
