@@ -75,6 +75,7 @@ export default function GlobalKbSection() {
   }
 
   async function remove(doc: GlobalDoc) {
+    if (!window.confirm(`确定删除全局文档「${doc.filename}」？删除后所有用户检索不再命中`)) return;
     try {
       await del(`/knowledge/admin/documents/${doc.id}`);
       showToast("已删除");

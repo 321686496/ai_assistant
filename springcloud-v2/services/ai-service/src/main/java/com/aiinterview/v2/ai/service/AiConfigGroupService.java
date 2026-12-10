@@ -2,7 +2,6 @@ package com.aiinterview.v2.ai.service;
 
 import com.aiinterview.v2.ai.config.AiProperties;
 import com.aiinterview.v2.ai.entity.AiConfigGroup;
-import com.aiinterview.v2.ai.entity.AiSetting;
 import com.aiinterview.v2.ai.repository.AiConfigGroupRepository;
 import com.aiinterview.v2.ai.repository.AiSettingRepository;
 import com.aiinterview.v2.common.error.BusinessException;
@@ -34,8 +33,7 @@ public class AiConfigGroupService {
     private final AiSettingRepository settingRepository;
     private final AiProperties defaults;
     private final String internalToken;
-    /** 启用组快照缓存（60s TTL），配置变更时主动失效 */
-    private volatile Snapshot cached;
+    /** 启用组缓存（60s TTL），配置变更时主动失效 */
     private volatile long cachedAt;
     private volatile AiConfigGroup cachedGroup;
 
@@ -52,6 +50,12 @@ public class AiConfigGroupService {
 
     public Snapshot snapshot() {
         AiConfigGroup group = currentGroup();
+        if (group == null) {
+            // 依照规格 4.2，使用空密钥触发启发式降级。
+            return new Snapshot("openai-compatible", defaults.baseUrl(), "",
+                    defaults.chatModel(), defaults.answerModel(), defaults.judgeModel(),
+                    defaults.asrModel(), defaults.embeddingModel());
+        }
         return new Snapshot(
                 "openai-compatible",
                 firstNonBlank(group.getBaseUrl(), defaults.baseUrl()),
@@ -235,7 +239,10 @@ public class AiConfigGroupService {
 
     private AiGroupView toView(AiConfigGroup group) {
         String plain = CryptoUtil.decrypt(group.getApiKeyEnc(), internalToken);
-        String masked = plain.isBlank() ? "" : "***" + plain.substring(Math.max(0, plain.length() - 4));
+        String masked = "";
+        if (!plain.isBlank()) {
+            masked = plain.length() <= 4 ? "****" : "***" + plain.substring(plain.length() - 4);
+        }
         return new AiGroupView(group.getId(), group.getName(), group.getBaseUrl(),
                 group.getChatModel(), group.getAnswerModel(), group.getJudgeModel(), group.getAsrModel(),
                 group.getEmbeddingModel(), group.getEmbedDim(), group.isEnabled(), masked, group.getRemark());

@@ -128,6 +128,7 @@ export default function AiConfigGroupsSection() {
   }
 
   async function remove(group: AiGroup) {
+    if (!window.confirm(`确定删除配置组「${group.name}」？`)) return;
     try {
       await del(`/ai/config-groups/${group.id}`);
       showToast("已删除");
