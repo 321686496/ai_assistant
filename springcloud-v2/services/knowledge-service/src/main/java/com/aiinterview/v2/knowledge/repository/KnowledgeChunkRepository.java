@@ -16,6 +16,6 @@ public interface KnowledgeChunkRepository extends JpaRepository<KnowledgeChunk, 
     long countByDocumentId(String documentId);
 
     @Query("select c from KnowledgeChunk c where c.documentId in "
-            + "(select d.id from KnowledgeDocument d where d.userId = :userId)")
-    List<KnowledgeChunk> findByUserId(@Param("userId") String userId);
+            + "(select d.id from KnowledgeDocument d where d.userId = :userId or d.scope = 'GLOBAL')")
+    List<KnowledgeChunk> findByUserOrGlobal(@Param("userId") String userId);
 }

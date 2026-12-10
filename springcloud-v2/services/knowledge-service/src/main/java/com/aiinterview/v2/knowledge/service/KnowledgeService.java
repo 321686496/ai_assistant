@@ -270,12 +270,13 @@ public class KnowledgeService {
     }
 
     private SearchView keywordSearch(String userId, String query, int limit) {
-        List<KnowledgeChunk> corpus = chunks.findByUserId(userId);
+        // 个人语料 + 全局语料合并
+        List<KnowledgeChunk> corpus = new ArrayList<>(chunks.findByUserOrGlobal(userId));
         if (corpus.isEmpty()) {
             return new SearchView(query, retrievalMode, List.of());
         }
         Map<String, KnowledgeDocument> documentMap = new HashMap<>();
-        for (KnowledgeDocument document : documents.findByUserIdOrderByCreatedAtDesc(userId)) {
+        for (KnowledgeDocument document : documents.findVisible(userId)) {
             documentMap.put(document.getId(), document);
         }
         List<Scored> scored = new ArrayList<>();
@@ -337,6 +338,7 @@ public class KnowledgeService {
                 List<float[]> vectors = embeddingService.embed(texts);
                 if (vectors.size() == list.size()) {
                     vectorStore.indexDocChunks(documentId, document.getUserId(), document.getFilename(),
+                            document.getScope(),
                             list.stream().map(KnowledgeChunk::getId).toList(),
                             list.stream().map(KnowledgeChunk::getContent).toList(),
                             list.stream().map(KnowledgeChunk::getHeadingPath).toList(),

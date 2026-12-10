@@ -50,7 +50,7 @@ public class VectorStore {
     /**
      * 文档切片入库：id 使用 PG chunk 主键，便于命中后回查元数据。
      */
-    public int indexDocChunks(String documentId, String userId, String filename,
+    public int indexDocChunks(String documentId, String userId, String filename, String scope,
                               List<Long> chunkIds, List<String> contents, List<String> headings,
                               List<float[]> vectors) {
         if (!enabled || chunkIds.isEmpty()) {
@@ -65,6 +65,7 @@ public class VectorStore {
                 meta.put("user_id", userId);
                 meta.put("document_id", documentId);
                 meta.put("filename", filename == null ? "" : filename);
+                meta.put("scope", scope == null ? "PERSONAL" : scope);
                 meta.put("chunk_index", i);
                 meta.put("heading_path", headings.get(i) == null ? "" : headings.get(i));
                 segments.add(TextSegment.from(contents.get(i), Metadata.from(meta)));
@@ -114,7 +115,10 @@ public class VectorStore {
             return List.of();
         }
         try {
-            return search(docsStore, queryVector, metadataKey("user_id").isEqualTo(userId), limit);
+            // 命中个人文档或全局文档（旧数据无 scope 元数据，仍按 user_id 命中）
+            Filter filter = metadataKey("user_id").isEqualTo(userId)
+                    .or(metadataKey("scope").isEqualTo("GLOBAL"));
+            return search(docsStore, queryVector, filter, limit);
         } catch (Exception e) {
             log.warn("Qdrant 文档检索失败，回退关键词: {}", e.getMessage());
             return List.of();
