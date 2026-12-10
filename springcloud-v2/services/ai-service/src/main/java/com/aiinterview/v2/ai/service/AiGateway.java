@@ -47,14 +47,14 @@ public class AiGateway {
             3) 有参考资料时优先使用其中的事实与数据，没有则基于通用知识回答；
             4) 不确定的内容明确说“这部分了解不深”，不要编造。""";
 
-    private final AiConfigService configService;
+    private final AiConfigGroupService configService;
     private final AiProperties properties;
     private final ObjectMapper mapper = new ObjectMapper();
     /** 按 baseUrl|apiKey|model|responseFormat|temperature|maxTokens 缓存 LangChain4j 模型实例 */
     private final ConcurrentHashMap<String, OpenAiChatModel> chatModels = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, OpenAiEmbeddingModel> embeddingModels = new ConcurrentHashMap<>();
 
-    public AiGateway(AiConfigService configService, AiProperties properties) {
+    public AiGateway(AiConfigGroupService configService, AiProperties properties) {
         this.configService = configService;
         this.properties = properties;
     }
@@ -65,7 +65,7 @@ public class AiGateway {
         if (transcript == null || transcript.isBlank()) {
             return new JudgeOutcome(false, "");
         }
-        AiConfigService.Snapshot config = configService.snapshot();
+        AiConfigGroupService.Snapshot config = configService.snapshot();
         if (config.apiKey().isBlank()) {
             return heuristicJudge(transcript);
         }
@@ -91,7 +91,7 @@ public class AiGateway {
 
     public AnswerOutcome answer(String question, String ragContext, int maxChars) {
         int limit = maxChars <= 0 ? 320 : Math.min(maxChars, 1200);
-        AiConfigService.Snapshot config = configService.snapshot();
+        AiConfigGroupService.Snapshot config = configService.snapshot();
         if (config.apiKey().isBlank()) {
             return new AnswerOutcome(devAnswer(), List.of());
         }
@@ -116,7 +116,7 @@ public class AiGateway {
     public AsrOutcome transcribe(byte[] wav, int sampleRate) {
         int rate = sampleRate <= 0 ? 16000 : sampleRate;
         int durationMs = (int) Math.round(wav.length / (rate * 2.0) * 1000);
-        AiConfigService.Snapshot config = configService.snapshot();
+        AiConfigGroupService.Snapshot config = configService.snapshot();
         if (config.apiKey().isBlank()) {
             return new AsrOutcome("", durationMs);
         }
@@ -149,7 +149,7 @@ public class AiGateway {
         if (texts == null || texts.isEmpty()) {
             return List.of();
         }
-        AiConfigService.Snapshot config = configService.snapshot();
+        AiConfigGroupService.Snapshot config = configService.snapshot();
         if (config.apiKey().isBlank()) {
             throw new AiUnavailableException("未配置模型密钥，无法生成向量");
         }
@@ -181,7 +181,7 @@ public class AiGateway {
      * 通用对话，供报告生成等内部场景使用；失败直接抛 503，由调用方决定降级方式。
      */
     public String chat(String system, String user, boolean jsonMode, int maxTokens, double temperature, String model) {
-        AiConfigService.Snapshot config = configService.snapshot();
+        AiConfigGroupService.Snapshot config = configService.snapshot();
         if (config.apiKey().isBlank()) {
             throw new AiUnavailableException("未配置模型密钥");
         }
