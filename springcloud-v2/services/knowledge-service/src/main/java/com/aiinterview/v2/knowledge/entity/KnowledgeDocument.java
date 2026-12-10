@@ -16,6 +16,9 @@ public class KnowledgeDocument {
     public static final String READY = "READY";
     public static final String FAILED = "FAILED";
 
+    public static final String SCOPE_PERSONAL = "PERSONAL";
+    public static final String SCOPE_GLOBAL = "GLOBAL";
+
     @Id
     @Column(length = 36)
     private String id;
@@ -41,6 +44,10 @@ public class KnowledgeDocument {
     @Column(nullable = false, length = 500)
     private String error;
 
+    /** PERSONAL 用户私有；GLOBAL 管理员维护的全局知识，全员可检索 */
+    @Column(nullable = false, length = 16)
+    private String scope = SCOPE_PERSONAL;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -51,7 +58,7 @@ public class KnowledgeDocument {
     }
 
     public static KnowledgeDocument processing(String id, String userId, String filename,
-                                               String fileType, long sizeBytes) {
+                                               String fileType, long sizeBytes, String scope) {
         KnowledgeDocument document = new KnowledgeDocument();
         Instant now = Instant.now();
         document.id = id;
@@ -60,6 +67,7 @@ public class KnowledgeDocument {
         document.fileType = fileType;
         document.sizeBytes = sizeBytes;
         document.chunkCount = 0;
+        document.scope = SCOPE_GLOBAL.equals(scope) ? SCOPE_GLOBAL : SCOPE_PERSONAL;
         document.status = PROCESSING;
         document.error = "";
         document.createdAt = now;
@@ -117,6 +125,10 @@ public class KnowledgeDocument {
 
     public String getError() {
         return error;
+    }
+
+    public String getScope() {
+        return scope;
     }
 
     public Instant getCreatedAt() {

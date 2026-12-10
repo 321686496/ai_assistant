@@ -12,5 +12,7 @@ public interface KnowledgeDocumentRepository extends JpaRepository<KnowledgeDocu
 
     Optional<KnowledgeDocument> findByIdAndUserId(String id, String userId);
 
+    List<KnowledgeDocument> findByScopeOrderByCreatedAtDesc(String scope);
+
     long countByStatus(String status);
 }

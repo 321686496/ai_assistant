@@ -90,7 +90,7 @@ public class KnowledgeService {
             throw BusinessException.badRequest("UNSUPPORTED_TYPE", "仅支持 txt、md、pdf、docx 文件");
         }
         KnowledgeDocument document = KnowledgeDocument.processing(UUID.randomUUID().toString(), userId,
-                filename, type, file.getSize());
+                filename, type, file.getSize(), KnowledgeDocument.SCOPE_PERSONAL);
         documents.save(document);
         try {
             String text = parser.extract(filename, file.getBytes());
@@ -147,6 +147,98 @@ public class KnowledgeService {
             scheduleIndex(document);
         }
         return list.size();
+    }
+
+    // ---------- 全局知识库（管理员维护，全员可检索） ----------
+
+    public DocumentView uploadGlobal(MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw BusinessException.badRequest("EMPTY_FILE", "请选择要上传的文件");
+        }
+        if (file.getSize() > 20L * 1024 * 1024) {
+            throw BusinessException.badRequest("FILE_TOO_LARGE", "文件大小不能超过 20MB");
+        }
+        String filename = safeFilename(file.getOriginalFilename());
+        String type = DocumentParser.fileType(filename);
+        if (!DocumentParser.supported(type)) {
+            throw BusinessException.badRequest("UNSUPPORTED_TYPE", "仅支持 txt、md、pdf、docx 文件");
+        }
+        // 全局文档 user_id 存空串，scope=GLOBAL
+        KnowledgeDocument document = KnowledgeDocument.processing(UUID.randomUUID().toString(), "",
+                filename, type, file.getSize(), KnowledgeDocument.SCOPE_GLOBAL);
+        documents.save(document);
+        try {
+            String text = parser.extract(filename, file.getBytes());
+            if (text == null || text.isBlank()) {
+                throw BusinessException.badRequest("EMPTY_CONTENT", "文档没有可解析的文本内容");
+            }
+            List<TextChunker.Chunk> pieces = chunker.chunk(text, chunkSize, chunkOverlap);
+            if (pieces.isEmpty()) {
+                throw BusinessException.badRequest("EMPTY_CONTENT", "文档没有可索引的段落");
+            }
+            if (pieces.size() > maxChunksPerDoc) {
+                pieces = pieces.subList(0, maxChunksPerDoc);
+            }
+            List<KnowledgeChunk> entities = new ArrayList<>(pieces.size());
+            for (int i = 0; i < pieces.size(); i++) {
+                entities.add(new KnowledgeChunk(document.getId(), i, pieces.get(i).content(),
+                        pieces.get(i).heading()));
+            }
+            chunks.saveAll(entities);
+            document.indexed(entities.size());
+            documents.save(document);
+            scheduleIndex(document);
+            return DocumentView.of(document);
+        } catch (BusinessException e) {
+            document.failed(e.getMessage());
+            documents.save(document);
+            throw e;
+        } catch (Exception e) {
+            log.warn("全局文档解析失败 filename={}: {}", filename, e.getMessage());
+            document.failed("文档解析失败：" + e.getMessage());
+            documents.save(document);
+            throw BusinessException.badRequest("PARSE_FAILED", "文档解析失败，请确认文件格式完整");
+        }
+    }
+
+    public List<DocumentView> listGlobal() {
+        return DocumentView.of(documents.findByScopeOrderByCreatedAtDesc(KnowledgeDocument.SCOPE_GLOBAL));
+    }
+
+    @Transactional
+    public void deleteGlobal(String documentId) {
+        KnowledgeDocument document = documents.findById(documentId)
+                .filter(doc -> KnowledgeDocument.SCOPE_GLOBAL.equals(doc.getScope()))
+                .orElseThrow(() -> BusinessException.notFound("DOCUMENT_NOT_FOUND", "全局文档不存在"));
+        chunks.deleteByDocumentId(document.getId());
+        documents.delete(document);
+        vectorStore.removeDoc(document.getId());
+    }
+
+    public int reindexGlobal() {
+        List<KnowledgeDocument> list = documents.findByScopeOrderByCreatedAtDesc(KnowledgeDocument.SCOPE_GLOBAL);
+        for (KnowledgeDocument document : list) {
+            document.indexed(document.getChunkCount());
+            documents.save(document);
+            scheduleIndex(document);
+        }
+        return list.size();
+    }
+
+    public KnowledgeDocument findGlobal(String documentId) {
+        return documents.findById(documentId)
+                .filter(doc -> KnowledgeDocument.SCOPE_GLOBAL.equals(doc.getScope()))
+                .orElseThrow(() -> BusinessException.notFound("DOCUMENT_NOT_FOUND", "全局文档不存在"));
+    }
+
+    public void reindexOne(String documentId) {
+        KnowledgeDocument document = documents.findById(documentId).orElse(null);
+        if (document == null) {
+            return;
+        }
+        document.indexed(document.getChunkCount());
+        documents.save(document);
+        scheduleIndex(document);
     }
 
     /**

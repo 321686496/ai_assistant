@@ -7,12 +7,12 @@ import java.time.Instant;
 import java.util.List;
 
 public record DocumentView(String id, String filename, String fileType, long sizeBytes, int chunkCount,
-                           String status, String error, Instant createdAt) {
+                           String status, String error, Instant createdAt, String scope) {
 
     public static DocumentView of(KnowledgeDocument document) {
         return new DocumentView(document.getId(), document.getFilename(), document.getFileType(),
                 document.getSizeBytes(), document.getChunkCount(), document.getStatus(), document.getError(),
-                document.getCreatedAt());
+                document.getCreatedAt(), document.getScope());
     }
 
     public static List<DocumentView> of(List<KnowledgeDocument> documents) {
@@ -32,6 +32,11 @@ public record DocumentView(String id, String filename, String fileType, long siz
     @JsonProperty("chunk_count")
     public int chunkCountAlias() {
         return chunkCount;
+    }
+
+    @JsonProperty("scope")
+    public String scopeAlias() {
+        return scope;
     }
 
     @JsonProperty("created_at")
