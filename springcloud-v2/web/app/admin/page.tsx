@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 管理后台：平台概览 / 用户管理 / 模拟面试场景 / 系统配置 / AI 配置。
+ * 管理后台：平台概览 / 用户管理 / 模拟面试场景 / 系统配置 / AI 配置 / 全局知识库。
  * 仅 is_admin 用户可进入（前端校验 + 后端 /api/v2/admin/* 双重保护）。
  */
 import { useCallback, useEffect, useState } from "react";
@@ -13,6 +13,7 @@ import { fmtMoney } from "@/lib/format";
 import { Logo } from "../components/Logo";
 import { showToast } from "../components/Toast";
 import AiConfigGroupsSection from "./AiConfigGroupsSection";
+import GlobalKbSection from "./GlobalKbSection";
 
 interface Overview {
   userCount: number;
@@ -69,7 +70,7 @@ interface Plan {
   sort: number;
 }
 
-type SectionKey = "overview" | "users" | "plans" | "scenarios" | "config" | "ai";
+type SectionKey = "overview" | "users" | "plans" | "scenarios" | "config" | "ai" | "gkb";
 
 const SECTIONS: { key: SectionKey; label: string; desc: string }[] = [
   { key: "overview", label: "平台概览", desc: "注册用户、面试场次、订单与收入总览" },
@@ -78,6 +79,7 @@ const SECTIONS: { key: SectionKey; label: string; desc: string }[] = [
   { key: "scenarios", label: "面试场景", desc: "模拟面试场景与题库运营" },
   { key: "config", label: "系统配置", desc: "运行参数与系统级配置（存数据库）" },
   { key: "ai", label: "AI 配置", desc: "多组模型配置，启用一组全局生效" },
+  { key: "gkb", label: "全局知识库", desc: "行业专业知识与面试官资料，全员检索" },
 ];
 
 function toEpoch(value: unknown): number {
@@ -217,6 +219,7 @@ export default function AdminPage() {
         {tab === "scenarios" && <ScenariosSection />}
         {tab === "config" && <ConfigSection />}
         {tab === "ai" && <AiConfigGroupsSection />}
+        {tab === "gkb" && <GlobalKbSection />}
       </main>
     </div>
   );
