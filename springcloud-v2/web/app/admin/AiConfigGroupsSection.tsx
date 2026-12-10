@@ -1,0 +1,228 @@
+"use client";
+
+/**
+ * AI 配置组管理：多组配置卡片 + 启用/试连通/编辑/删除。
+ */
+import { useCallback, useEffect, useState } from "react";
+import { asArray, asRecord, del, get, post, put } from "@/lib/api";
+import { showToast } from "../components/Toast";
+
+interface AiGroup {
+  id: string;
+  name: string;
+  baseUrl: string;
+  chatModel: string;
+  answerModel: string;
+  judgeModel: string;
+  asrModel: string;
+  embeddingModel: string;
+  embedDim: number;
+  enabled: boolean;
+  apiKeyMasked: string;
+  remark: string;
+}
+
+interface GroupForm {
+  name: string;
+  baseUrl: string;
+  apiKey: string;
+  chatModel: string;
+  answerModel: string;
+  judgeModel: string;
+  asrModel: string;
+  embeddingModel: string;
+  embedDim: string;
+  remark: string;
+}
+
+const EMPTY_FORM: GroupForm = {
+  name: "", baseUrl: "", apiKey: "", chatModel: "", answerModel: "",
+  judgeModel: "", asrModel: "", embeddingModel: "", embedDim: "1536", remark: "",
+};
+
+function normalize(raw: unknown): AiGroup[] {
+  return asArray(asRecord(raw).items ?? raw).map((item) => ({
+    id: String(item.id ?? ""),
+    name: String(item.name ?? ""),
+    baseUrl: String(item.baseUrl ?? item.base_url ?? ""),
+    chatModel: String(item.chatModel ?? item.chat_model ?? ""),
+    answerModel: String(item.answerModel ?? item.answer_model ?? ""),
+    judgeModel: String(item.judgeModel ?? item.judge_model ?? ""),
+    asrModel: String(item.asrModel ?? item.asr_model ?? ""),
+    embeddingModel: String(item.embeddingModel ?? item.embedding_model ?? ""),
+    embedDim: Number(item.embedDim ?? item.embed_dim ?? 1536) || 1536,
+    enabled: Boolean(item.enabled),
+    apiKeyMasked: String(item.apiKeyMasked ?? item.api_key_masked ?? ""),
+    remark: String(item.remark ?? ""),
+  }));
+}
+
+export default function AiConfigGroupsSection() {
+  const [groups, setGroups] = useState<AiGroup[]>([]);
+  const [editingId, setEditingId] = useState<string | null>(null); // null=列表态，"new"=新建
+  const [form, setForm] = useState<GroupForm>(EMPTY_FORM);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState<string | null>(null);
+
+  const reload = useCallback(() => {
+    get<unknown>("/ai/config-groups")
+      .then((raw) => setGroups(normalize(raw)))
+      .catch((e) => showToast((e as Error).message, true));
+  }, []);
+
+  useEffect(reload, [reload]);
+
+  function startCreate() {
+    setForm(EMPTY_FORM);
+    setEditingId("new");
+  }
+
+  function startEdit(group: AiGroup) {
+    setForm({
+      name: group.name, baseUrl: group.baseUrl, apiKey: "",
+      chatModel: group.chatModel, answerModel: group.answerModel,
+      judgeModel: group.judgeModel, asrModel: group.asrModel,
+      embeddingModel: group.embeddingModel, embedDim: String(group.embedDim),
+      remark: group.remark,
+    });
+    setEditingId(group.id);
+  }
+
+  async function save() {
+    setSaving(true);
+    try {
+      const payload = {
+        name: form.name,
+        baseUrl: form.baseUrl,
+        apiKey: form.apiKey || undefined, // 留空表示不修改密钥
+        chatModel: form.chatModel, answerModel: form.answerModel,
+        judgeModel: form.judgeModel, asrModel: form.asrModel,
+        embeddingModel: form.embeddingModel,
+        embedDim: Number(form.embedDim) || 1536,
+        remark: form.remark,
+      };
+      if (editingId === "new") {
+        await post("/ai/config-groups", payload);
+        showToast("配置组已创建");
+      } else if (editingId) {
+        await put(`/ai/config-groups/${editingId}`, payload);
+        showToast("配置组已保存，60 秒内全局生效");
+      }
+      setEditingId(null);
+      reload();
+    } catch (e) {
+      showToast((e as Error).message, true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function enable(group: AiGroup) {
+    try {
+      await post(`/ai/config-groups/${group.id}/enable`, {});
+      showToast(`已启用「${group.name}」`);
+      reload();
+    } catch (e) {
+      showToast((e as Error).message, true);
+    }
+  }
+
+  async function remove(group: AiGroup) {
+    try {
+      await del(`/ai/config-groups/${group.id}`);
+      showToast("已删除");
+      reload();
+    } catch (e) {
+      showToast((e as Error).message, true);
+    }
+  }
+
+  async function test(group: AiGroup) {
+    setTesting(group.id);
+    try {
+      const raw = await post<unknown>(`/ai/config-groups/${group.id}/test`, {});
+      const body = asRecord(raw);
+      if (body.ok) {
+        showToast(`连通成功，耗时 ${body.latencyMs}ms`);
+      } else {
+        showToast(`连通失败：${body.error || "未知错误"}`, true);
+      }
+    } catch (e) {
+      showToast((e as Error).message, true);
+    } finally {
+      setTesting(null);
+    }
+  }
+
+  if (editingId !== null) {
+    return (
+      <>
+        <div className="section-title">{editingId === "new" ? "新建 AI 配置组" : "编辑 AI 配置组"}</div>
+        <div className="card" style={{ marginTop: 12 }}>
+          <div className="form-grid">
+            {([
+              ["name", "配置组名称（如：生产-DeepSeek）"],
+              ["baseUrl", "API Base URL"],
+              ["apiKey", "API Key（编辑时留空表示不修改）"],
+              ["chatModel", "对话模型"],
+              ["answerModel", "实时回答模型"],
+              ["judgeModel", "评分模型"],
+              ["asrModel", "语音识别模型"],
+              ["embeddingModel", "向量模型"],
+              ["embedDim", "向量维度"],
+              ["remark", "备注"],
+            ] as [keyof GroupForm, string][]).map(([key, label]) => (
+              <div key={key}>
+                <label>{label}</label>
+                <input
+                  type={key === "apiKey" ? "password" : "text"}
+                  value={form[key]}
+                  autoComplete="off"
+                  onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+                />
+              </div>
+            ))}
+          </div>
+          <div style={{ marginTop: 12, display: "flex", gap: 8 }}>
+            <button className="btn-sm" disabled={saving} onClick={save}>{saving ? "保存中…" : "保存"}</button>
+            <button className="btn-sm" onClick={() => setEditingId(null)}>取消</button>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className="section-title" style={{ display: "flex", justifyContent: "space-between" }}>
+        <span>AI 配置组</span>
+        <button className="btn-sm" onClick={startCreate}>+ 新建配置组</button>
+      </div>
+      <div className="hint" style={{ marginTop: 4 }}>
+        启用其中一组即全平台生效（60 秒内热切换）；向量维度变更需与 Qdrant 集合维度一致（默认 1536）。
+      </div>
+      {groups.map((group) => (
+        <div key={group.id} className="card" style={{ marginTop: 12 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <strong>{group.name}</strong>
+            <span className={`badge ${group.enabled ? "green" : ""}`}>{group.enabled ? "已启用" : "未启用"}</span>
+          </div>
+          <div className="hint" style={{ marginTop: 6 }}>
+            {group.baseUrl || "（未填 Base URL，用默认）"} · 对话 {group.chatModel} · 向量 {group.embeddingModel}
+            (dim={group.embedDim}) · Key {group.apiKeyMasked || "未配置"}
+            {group.remark && <> · {group.remark}</>}
+          </div>
+          <div style={{ marginTop: 10, display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {!group.enabled && <button className="btn-sm" onClick={() => enable(group)}>启用</button>}
+            <button className="btn-sm" disabled={testing === group.id} onClick={() => test(group)}>
+              {testing === group.id ? "测试中…" : "试连通"}
+            </button>
+            <button className="btn-sm" onClick={() => startEdit(group)}>编辑</button>
+            {!group.enabled && <button className="btn-sm" onClick={() => remove(group)}>删除</button>}
+          </div>
+        </div>
+      ))}
+      {groups.length === 0 && <div className="hint" style={{ marginTop: 12 }}>暂无配置组，点击右上角新建</div>}
+    </>
+  );
+}

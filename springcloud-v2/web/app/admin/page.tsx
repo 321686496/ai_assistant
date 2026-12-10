@@ -12,6 +12,7 @@ import { useAuth } from "@/lib/auth";
 import { fmtMoney } from "@/lib/format";
 import { Logo } from "../components/Logo";
 import { showToast } from "../components/Toast";
+import AiConfigGroupsSection from "./AiConfigGroupsSection";
 
 interface Overview {
   userCount: number;
@@ -68,18 +69,6 @@ interface Plan {
   sort: number;
 }
 
-interface AiConfig {
-  provider: string;
-  baseUrl: string;
-  model: string;
-  answerModel: string;
-  judgeModel: string;
-  asrModel: string;
-  embeddingModel: string;
-  apiKey: string;
-  apiKeyConfigured: boolean;
-}
-
 type SectionKey = "overview" | "users" | "plans" | "scenarios" | "config" | "ai";
 
 const SECTIONS: { key: SectionKey; label: string; desc: string }[] = [
@@ -88,7 +77,7 @@ const SECTIONS: { key: SectionKey; label: string; desc: string }[] = [
   { key: "plans", label: "会员方案", desc: "定价、权益与上下架" },
   { key: "scenarios", label: "面试场景", desc: "模拟面试场景与题库运营" },
   { key: "config", label: "系统配置", desc: "运行参数与系统级配置（存数据库）" },
-  { key: "ai", label: "AI 配置", desc: "大模型 / 向量 / 语音识别参数与密钥" },
+  { key: "ai", label: "AI 配置", desc: "多组模型配置，启用一组全局生效" },
 ];
 
 function toEpoch(value: unknown): number {
@@ -227,7 +216,7 @@ export default function AdminPage() {
         {tab === "plans" && <PlansSection />}
         {tab === "scenarios" && <ScenariosSection />}
         {tab === "config" && <ConfigSection />}
-        {tab === "ai" && <AiSection />}
+        {tab === "ai" && <AiConfigGroupsSection />}
       </main>
     </div>
   );
@@ -823,113 +812,6 @@ function ConfigSection() {
               />
             </div>
           ))}
-        </div>
-        <div style={{ marginTop: 12 }}>
-          <button className="btn-sm" disabled={saving} onClick={save}>{saving ? "保存中…" : "保存配置"}</button>
-        </div>
-      </div>
-    </>
-  );
-}
-
-// ---------- AI 配置 ----------
-const EMPTY_AI: AiConfig = {
-  provider: "",
-  baseUrl: "",
-  model: "",
-  answerModel: "",
-  judgeModel: "",
-  asrModel: "",
-  embeddingModel: "",
-  apiKey: "",
-  apiKeyConfigured: false,
-};
-
-function AiSection() {
-  const [form, setForm] = useState<AiConfig>(EMPTY_AI);
-  const [saving, setSaving] = useState(false);
-
-  const reload = useCallback(() => {
-    get<unknown>("/admin/ai/config")
-      .then((raw) => {
-        const body = asRecord(raw);
-        setForm({
-          provider: String(body.provider ?? ""),
-          baseUrl: String(body.baseUrl ?? ""),
-          model: String(body.model ?? body.chatModel ?? ""),
-          answerModel: String(body.answerModel ?? ""),
-          judgeModel: String(body.judgeModel ?? ""),
-          asrModel: String(body.asrModel ?? ""),
-          embeddingModel: String(body.embeddingModel ?? ""),
-          apiKey: "",
-          apiKeyConfigured: Boolean(body.apiKeyConfigured),
-        });
-      })
-      .catch((e) => showToast((e as Error).message, true));
-  }, []);
-
-  useEffect(reload, [reload]);
-
-  async function save() {
-    setSaving(true);
-    try {
-      await put("/admin/ai/config", {
-        provider: form.provider || undefined,
-        baseUrl: form.baseUrl || undefined,
-        model: form.model || undefined,
-        answerModel: form.answerModel || undefined,
-        judgeModel: form.judgeModel || undefined,
-        asrModel: form.asrModel || undefined,
-        embeddingModel: form.embeddingModel || undefined,
-        apiKey: form.apiKey || undefined,
-      });
-      showToast("AI 配置已保存，LLM 立即生效");
-      reload();
-    } catch (e) {
-      showToast((e as Error).message, true);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const fields: { key: keyof AiConfig; label: string }[] = [
-    { key: "provider", label: "模型服务商（provider）" },
-    { key: "baseUrl", label: "API Base URL" },
-    { key: "model", label: "对话模型（chat model）" },
-    { key: "answerModel", label: "实时回答模型" },
-    { key: "judgeModel", label: "评分模型" },
-    { key: "asrModel", label: "语音识别模型" },
-    { key: "embeddingModel", label: "向量模型（embedding）" },
-  ];
-
-  return (
-    <>
-      <div className="section-title">AI 配置</div>
-      <div className="card" style={{ marginTop: 12 }}>
-        <div className="hint" style={{ marginBottom: 12 }}>
-          保存后：LLM 与编排参数立即生效；语音识别在下一场面试生效。密钥已配置时留空表示不修改。
-        </div>
-        <div className="form-grid">
-          {fields.map((field) => (
-            <div key={field.key}>
-              <label>{field.label}</label>
-              <input
-                value={String(form[field.key] ?? "")}
-                autoComplete="off"
-                onChange={(e) => setForm({ ...form, [field.key]: e.target.value })}
-              />
-            </div>
-          ))}
-          <div className="full">
-            <label>API Key（{form.apiKeyConfigured ? "已配置，留空不修改" : "未配置"}）</label>
-            <input
-              type="password"
-              value={form.apiKey}
-              autoComplete="off"
-              placeholder={form.apiKeyConfigured ? "输入新值覆盖" : "输入 API Key"}
-              onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
-            />
-          </div>
         </div>
         <div style={{ marginTop: 12 }}>
           <button className="btn-sm" disabled={saving} onClick={save}>{saving ? "保存中…" : "保存配置"}</button>
