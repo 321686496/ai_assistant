@@ -1,18 +1,20 @@
 package com.aiinterview.v2.knowledge.service;
 
 import com.aiinterview.v2.knowledge.client.AiClient;
+import com.aiinterview.v2.knowledge.config.AiGroupConfigProvider;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
+import dev.langchain4j.model.openai.OpenAiEmbeddingModel;
 import dev.langchain4j.model.output.Response;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 向量化网关：优先本地 LangChain4j EmbeddingModel，不可用时回退 ai-service Feign，
@@ -24,23 +26,39 @@ public class EmbeddingService {
     private static final Logger log = LoggerFactory.getLogger(EmbeddingService.class);
     private static final int BATCH = 32;
 
-    private final ObjectProvider<EmbeddingModel> localModel;
+    private final AiGroupConfigProvider configProvider;
     private final AiClient aiClient;
-    private final String embeddingModel;
+    /** 按配置指纹缓存模型实例，配置组切换后自动重建 */
+    private final ConcurrentHashMap<String, EmbeddingModel> models = new ConcurrentHashMap<>();
 
-    public EmbeddingService(ObjectProvider<EmbeddingModel> localModel, AiClient aiClient,
-                            @Value("${ai.knowledge.embedding-model:text-embedding-3-small}") String embeddingModel) {
-        this.localModel = localModel;
+    public EmbeddingService(AiGroupConfigProvider configProvider, AiClient aiClient) {
+        this.configProvider = configProvider;
         this.aiClient = aiClient;
-        this.embeddingModel = embeddingModel;
     }
 
     public boolean enabled() {
-        return localModel.getIfAvailable() != null;
+        return configProvider.current().enabled();
     }
 
     public String model() {
-        return embeddingModel;
+        return configProvider.current().embeddingModel();
+    }
+
+    private EmbeddingModel localModel() {
+        AiGroupConfigProvider.GroupConfig config = configProvider.current();
+        if (!config.enabled()) {
+            return null;
+        }
+        String trimmed = config.baseUrl().trim();
+        // root 需为 effectively final 才能被 lambda 引用
+        final String root = trimmed.endsWith("/") ? trimmed.substring(0, trimmed.length() - 1) : trimmed;
+        String fingerprint = root + "|" + config.apiKey() + "|" + config.embeddingModel();
+        return models.computeIfAbsent(fingerprint, ignored -> OpenAiEmbeddingModel.builder()
+                .baseUrl(root)
+                .apiKey(config.apiKey())
+                .modelName(config.embeddingModel())
+                .timeout(Duration.ofSeconds(60))
+                .build());
     }
 
     /**
@@ -50,7 +68,7 @@ public class EmbeddingService {
         if (texts == null || texts.isEmpty()) {
             return List.of();
         }
-        EmbeddingModel model = localModel.getIfAvailable();
+        EmbeddingModel model = localModel();
         if (model != null) {
             try {
                 List<float[]> vectors = new ArrayList<>(texts.size());

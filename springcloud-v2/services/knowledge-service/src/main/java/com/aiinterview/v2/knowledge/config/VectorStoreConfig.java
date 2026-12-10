@@ -1,8 +1,6 @@
 package com.aiinterview.v2.knowledge.config;
 
 import dev.langchain4j.data.document.Metadata;
-import dev.langchain4j.model.embedding.EmbeddingModel;
-import dev.langchain4j.model.openai.OpenAiEmbeddingModel;
 import dev.langchain4j.store.embedding.qdrant.QdrantEmbeddingStore;
 import io.qdrant.client.QdrantClient;
 import io.qdrant.client.QdrantGrpcClient;
@@ -13,42 +11,21 @@ import io.grpc.ManagedChannelBuilder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
 /**
  * LangChain4j + Qdrant 装配：
- * - EmbeddingModel：配置了 AI 密钥时直连 OpenAI 兼容网关；
+ * - EmbeddingModel：由 EmbeddingService 按 AI 配置组动态构建（见 AiGroupConfigProvider），此处不再静态装配；
  * - QdrantClient / 两个集合的 EmbeddingStore（interview_docs 用户文档、llm_wiki 全局知识）。
  */
 @Configuration
 public class VectorStoreConfig {
 
     private static final Logger log = LoggerFactory.getLogger(VectorStoreConfig.class);
-
-    @Bean
-    @ConditionalOnExpression("'${ai.knowledge.ai-api-key:}' != ''")
-    public EmbeddingModel embeddingModel(
-            @Value("${ai.knowledge.ai-base-url:https://api.openai.com/v1}") String baseUrl,
-            @Value("${ai.knowledge.ai-api-key:}") String apiKey,
-            @Value("${ai.knowledge.embedding-model:text-embedding-3-small}") String model,
-            @Value("${ai.knowledge.embed-timeout-seconds:60}") long timeoutSeconds) {
-        String root = baseUrl.trim();
-        if (root.endsWith("/")) {
-            root = root.substring(0, root.length() - 1);
-        }
-        return OpenAiEmbeddingModel.builder()
-                .baseUrl(root)
-                .apiKey(apiKey)
-                .modelName(model)
-                .timeout(Duration.ofSeconds(timeoutSeconds))
-                .build();
-    }
 
     @Bean(destroyMethod = "shutdownNow")
     @ConditionalOnProperty(name = "ai.vector.enabled", havingValue = "true")
@@ -74,6 +51,7 @@ public class VectorStoreConfig {
             QdrantClient qdrantClient,
             @Value("${ai.vector.docs-collection:interview_docs}") String collection,
             @Value("${ai.knowledge.embed-dim:1536}") int dim) {
+        logCollectionDim(collection, dim);
         ensureCollection(qdrantClient, collection, dim);
         return QdrantEmbeddingStore.builder()
                 .client(qdrantClient)
@@ -87,6 +65,7 @@ public class VectorStoreConfig {
             QdrantClient qdrantClient,
             @Value("${ai.vector.wiki-collection:llm_wiki}") String collection,
             @Value("${ai.knowledge.embed-dim:1536}") int dim) {
+        logCollectionDim(collection, dim);
         ensureCollection(qdrantClient, collection, dim);
         return QdrantEmbeddingStore.builder()
                 .client(qdrantClient)
@@ -94,6 +73,20 @@ public class VectorStoreConfig {
                 .build();
     }
 
+    /**
+     * 启动时校验并打印集合维度：dim 仍取启动配置 ai.knowledge.embed-dim，
+     * 集合维度在启动时固定，AI 配置组切换为不同维度模型时需删除并重建集合。
+     */
+    private void logCollectionDim(String collection, int dim) {
+        if (dim <= 0) {
+            log.warn("Qdrant 集合 {} 配置维度非法 dim={}，请检查 ai.knowledge.embed-dim", collection, dim);
+            return;
+        }
+        log.info("Qdrant 集合 {} 启动固定维度 dim={}（切换不同维度模型需重建集合）", collection, dim);
+    }
+
+    // 集合维度在启动时固定为配置的 dim，此处不做动态调整；
+    // 若 AI 配置组切换为不同维度的 embedding 模型，需删除并重建集合。
     private void ensureCollection(QdrantClient client, String collection, int dim) {
         try {
             Boolean exists = client.collectionExistsAsync(collection).get();
