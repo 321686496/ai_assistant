@@ -9,7 +9,8 @@ import com.aiinterview.v2.knowledge.messaging.KnowledgeIndexPublisher;
 import com.aiinterview.v2.knowledge.messaging.KnowledgeJob;
 import com.aiinterview.v2.knowledge.repository.KnowledgeChunkRepository;
 import com.aiinterview.v2.knowledge.repository.KnowledgeDocumentRepository;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.store.embedding.EmbeddingMatch;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -28,7 +29,8 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 知识库主流程：上传解析 → 切片 → 向量索引（可异步）→ 检索；向量不可用时回退关键词。
+ * 知识库主流程：上传解析 → 切片 → Qdrant 向量索引（可异步）→ 向量检索；
+ * 向量不可用时回退 PG 关键词检索。
  */
 @Service
 public class KnowledgeService {
@@ -41,8 +43,8 @@ public class KnowledgeService {
     private final DocumentParser parser;
     private final TextChunker chunker;
     private final EmbeddingService embeddingService;
+    private final VectorStore vectorStore;
     private final ObjectProvider<KnowledgeIndexPublisher> publisherProvider;
-    private final ObjectMapper objectMapper;
     private final boolean mqEnabled;
     private final int chunkSize;
     private final int chunkOverlap;
@@ -53,7 +55,8 @@ public class KnowledgeService {
 
     public KnowledgeService(KnowledgeDocumentRepository documents, KnowledgeChunkRepository chunks,
                             DocumentParser parser, TextChunker chunker, EmbeddingService embeddingService,
-                            ObjectProvider<KnowledgeIndexPublisher> publisherProvider, ObjectMapper objectMapper,
+                            VectorStore vectorStore,
+                            ObjectProvider<KnowledgeIndexPublisher> publisherProvider,
                             @Value("${ai.mq.enabled:false}") boolean mqEnabled,
                             @Value("${ai.knowledge.chunk-size:500}") int chunkSize,
                             @Value("${ai.knowledge.chunk-overlap:80}") int chunkOverlap,
@@ -66,8 +69,8 @@ public class KnowledgeService {
         this.parser = parser;
         this.chunker = chunker;
         this.embeddingService = embeddingService;
+        this.vectorStore = vectorStore;
         this.publisherProvider = publisherProvider;
-        this.objectMapper = objectMapper;
         this.mqEnabled = mqEnabled;
         this.chunkSize = chunkSize;
         this.chunkOverlap = chunkOverlap;
@@ -133,6 +136,7 @@ public class KnowledgeService {
                 .orElseThrow(() -> BusinessException.notFound("DOCUMENT_NOT_FOUND", "文档不存在"));
         chunks.deleteByDocumentId(document.getId());
         documents.delete(document);
+        vectorStore.removeDoc(document.getId());
     }
 
     public int reindex(String userId) {
@@ -145,11 +149,35 @@ public class KnowledgeService {
         return list.size();
     }
 
+    /**
+     * 双检索入口：Qdrant 向量命中优先，不可用回退 PG 关键词。
+     */
     public SearchView search(String userId, String query, Integer topK) {
         int limit = Math.max(1, Math.min(topK == null ? defaultTopK : topK, 12));
         if (query == null || query.isBlank()) {
             return new SearchView(query, retrievalMode, List.of());
         }
+        if (vectorStore.available()) {
+            float[] queryVector = embeddingService.embedOne(query);
+            if (queryVector != null) {
+                List<EmbeddingMatch<TextSegment>> matches = vectorStore.searchDocs(queryVector, userId, limit);
+                List<SearchView.Hit> hits = new ArrayList<>();
+                for (EmbeddingMatch<TextSegment> match : matches) {
+                    double score = match.score();
+                    if (score < minScore) {
+                        continue;
+                    }
+                    hits.add(docHit(match, score));
+                }
+                if (!hits.isEmpty()) {
+                    return new SearchView(query, "vector", hits);
+                }
+            }
+        }
+        return keywordSearch(userId, query, limit);
+    }
+
+    private SearchView keywordSearch(String userId, String query, int limit) {
         List<KnowledgeChunk> corpus = chunks.findByUserId(userId);
         if (corpus.isEmpty()) {
             return new SearchView(query, retrievalMode, List.of());
@@ -158,40 +186,11 @@ public class KnowledgeService {
         for (KnowledgeDocument document : documents.findByUserIdOrderByCreatedAtDesc(userId)) {
             documentMap.put(document.getId(), document);
         }
-
-        String mode = retrievalMode;
-        List<Double> queryVector = List.of();
-        if (!"keyword".equals(mode)) {
-            List<List<Double>> embedded = embeddingService.embed(List.of(query));
-            if (!embedded.isEmpty()) {
-                queryVector = embedded.get(0);
-            } else {
-                mode = "keyword";
-            }
-        }
-
         List<Scored> scored = new ArrayList<>();
-        if ("vector".equals(mode) && queryVector.isEmpty()) {
-            return new SearchView(query, mode, List.of());
-        }
         for (KnowledgeChunk chunk : corpus) {
-            double score;
-            if (!queryVector.isEmpty() && chunk.getDim() > 0 && !chunk.getEmbedding().isBlank()) {
-                score = cosine(queryVector, parseVector(chunk.getEmbedding()));
-            } else {
-                score = KeywordScorer.score(query, chunk.getHeadingPath(), chunk.getContent());
-            }
+            double score = KeywordScorer.score(query, chunk.getHeadingPath(), chunk.getContent());
             if (score >= minScore) {
                 scored.add(new Scored(chunk, score));
-            }
-        }
-        if (scored.isEmpty() && !"vector".equals(mode)) {
-            mode = "keyword";
-            for (KnowledgeChunk chunk : corpus) {
-                double score = KeywordScorer.score(query, chunk.getHeadingPath(), chunk.getContent());
-                if (score > 0) {
-                    scored.add(new Scored(chunk, score));
-                }
             }
         }
         scored.sort(Comparator.comparingDouble(Scored::score).reversed());
@@ -203,13 +202,27 @@ public class KnowledgeService {
                 content = content.substring(0, MAX_CONTENT_CHARS) + "…";
             }
             return new SearchView.Hit(item.chunk().getDocumentId(), name, item.chunk().getHeadingPath(),
-                    content, Math.round(item.score() * 1000) / 1000.0);
+                    content, Math.round(item.score() * 1000) / 1000.0, "doc");
         }).toList();
-        return new SearchView(query, mode, hits);
+        return new SearchView(query, "keyword", hits);
+    }
+
+    private SearchView.Hit docHit(EmbeddingMatch<TextSegment> match, double score) {
+        TextSegment segment = match.embedded();
+        Map<String, Object> meta = segment == null ? Map.of() : segment.metadata().toMap();
+        String documentId = String.valueOf(meta.getOrDefault("document_id", ""));
+        String filename = String.valueOf(meta.getOrDefault("filename", "未知文档"));
+        String heading = String.valueOf(meta.getOrDefault("heading_path", ""));
+        String content = segment == null ? "" : segment.text();
+        if (content.length() > MAX_CONTENT_CHARS) {
+            content = content.substring(0, MAX_CONTENT_CHARS) + "…";
+        }
+        return new SearchView.Hit(documentId, filename, heading, content,
+                Math.round(score * 1000) / 1000.0, "doc");
     }
 
     /**
-     * 由消费者或同步路径调用：批量生成向量并落库，失败保留关键词检索能力。
+     * 由消费者或同步路径调用：本地向量化并写入 Qdrant；失败保留关键词检索能力。
      */
     public void indexDocument(String documentId) {
         KnowledgeDocument document = documents.findById(documentId).orElse(null);
@@ -228,16 +241,17 @@ public class KnowledgeService {
                             ? chunk.getContent()
                             : chunk.getHeadingPath() + "\n" + chunk.getContent())
                     .toList();
-            List<List<Double>> vectors = embeddingService.embed(texts);
-            if (vectors.size() == list.size()) {
-                for (int i = 0; i < list.size(); i++) {
-                    List<Double> vector = vectors.get(i);
-                    list.get(i).embed(objectMapper.writeValueAsString(vector), vector.size(),
-                            embeddingService.model());
+            if (vectorStore.available()) {
+                List<float[]> vectors = embeddingService.embed(texts);
+                if (vectors.size() == list.size()) {
+                    vectorStore.indexDocChunks(documentId, document.getUserId(), document.getFilename(),
+                            list.stream().map(KnowledgeChunk::getId).toList(),
+                            list.stream().map(KnowledgeChunk::getContent).toList(),
+                            list.stream().map(KnowledgeChunk::getHeadingPath).toList(),
+                            vectors);
+                } else {
+                    log.warn("向量维度/数量不匹配，文档以关键词模式就绪 documentId={}", documentId);
                 }
-                chunks.saveAll(list);
-            } else {
-                log.warn("向量维度/数量不匹配，文档以关键词模式就绪 documentId={}", documentId);
             }
             document.ready(list.size());
             documents.save(document);
@@ -252,6 +266,8 @@ public class KnowledgeService {
         Map<String, Object> view = new HashMap<>();
         view.put("mode", retrievalMode);
         view.put("embedding_model", embeddingService.model());
+        view.put("embedding_enabled", embeddingService.enabled());
+        view.put("vector_store", vectorStore.available() ? "qdrant" : "disabled");
         view.put("chunk_size", chunkSize);
         view.put("chunk_overlap", chunkOverlap);
         view.put("top_k", defaultTopK);
@@ -280,39 +296,6 @@ public class KnowledgeService {
             }
         }
         indexDocument(document.getId());
-    }
-
-    private List<Double> parseVector(String json) {
-        try {
-            Double[] values = objectMapper.readValue(json, Double[].class);
-            List<Double> vector = new ArrayList<>(values.length);
-            for (Double value : values) {
-                vector.add(value == null ? 0 : value);
-            }
-            return vector;
-        } catch (Exception e) {
-            return List.of();
-        }
-    }
-
-    private static double cosine(List<Double> a, List<Double> b) {
-        if (a == null || b == null || a.isEmpty() || b.isEmpty() || a.size() != b.size()) {
-            return 0;
-        }
-        double dot = 0;
-        double normA = 0;
-        double normB = 0;
-        for (int i = 0; i < a.size(); i++) {
-            double x = a.get(i);
-            double y = b.get(i);
-            dot += x * y;
-            normA += x * x;
-            normB += y * y;
-        }
-        if (normA == 0 || normB == 0) {
-            return 0;
-        }
-        return dot / (Math.sqrt(normA) * Math.sqrt(normB));
     }
 
     private static String safeFilename(String original) {

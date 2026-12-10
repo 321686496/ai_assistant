@@ -3,26 +3,32 @@ package com.aiinterview.v2.ai.service;
 import com.aiinterview.v2.ai.config.AiProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.model.openai.OpenAiChatModel;
+import dev.langchain4j.model.openai.OpenAiEmbeddingModel;
+import dev.langchain4j.model.output.Response;
+import dev.langchain4j.data.embedding.Embedding;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientResponseException;
 
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 兼容 OpenAI 协议的模型调用网关，并在未配置密钥/调用失败时提供可用的降级策略。
+ * 基于 LangChain4j 的模型调用网关（OpenAI 协议兼容），并在未配置密钥/调用失败时提供可用的降级策略。
+ * ASR 语音转写 LangChain4j 未覆盖，仍走 RestClient multipart。
  */
 @Service
 public class AiGateway {
@@ -44,6 +50,9 @@ public class AiGateway {
     private final AiConfigService configService;
     private final AiProperties properties;
     private final ObjectMapper mapper = new ObjectMapper();
+    /** 按 baseUrl|apiKey|model|responseFormat|temperature|maxTokens 缓存 LangChain4j 模型实例 */
+    private final ConcurrentHashMap<String, OpenAiChatModel> chatModels = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, OpenAiEmbeddingModel> embeddingModels = new ConcurrentHashMap<>();
 
     public AiGateway(AiConfigService configService, AiProperties properties) {
         this.configService = configService;
@@ -144,20 +153,28 @@ public class AiGateway {
         if (config.apiKey().isBlank()) {
             throw new AiUnavailableException("未配置模型密钥，无法生成向量");
         }
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", config.embeddingModel());
-        body.put("input", texts);
-        JsonNode response = postJson(config, "/embeddings", body);
-        List<List<Double>> vectors = new ArrayList<>();
-        response.path("data").forEach(item -> {
-            List<Double> vector = new ArrayList<>();
-            item.path("embedding").forEach(value -> vector.add(value.asDouble()));
-            vectors.add(vector);
-        });
-        if (vectors.size() != texts.size()) {
-            throw new AiUnavailableException("向量返回数量不匹配");
+        try {
+            Response<List<Embedding>> response = embeddingModel(config.baseUrl(), config.apiKey(),
+                    config.embeddingModel()).embedAll(texts.stream().map(TextSegment::from).toList());
+            List<Embedding> embeddings = response == null ? null : response.content();
+            if (embeddings == null || embeddings.size() != texts.size()) {
+                throw new AiUnavailableException("向量返回数量不匹配");
+            }
+            List<List<Double>> vectors = new ArrayList<>(embeddings.size());
+            for (Embedding embedding : embeddings) {
+                float[] raw = embedding.vector();
+                List<Double> vector = new ArrayList<>(raw.length);
+                for (float value : raw) {
+                    vector.add((double) value);
+                }
+                vectors.add(vector);
+            }
+            return vectors;
+        } catch (AiUnavailableException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new AiUnavailableException("向量调用异常：" + e.getMessage(), e);
         }
-        return vectors;
     }
 
     /**
@@ -177,64 +194,61 @@ public class AiGateway {
 
     private String chat(String baseUrl, String apiKey, String model, String system, String user,
                         boolean jsonMode, int maxTokens, double temperature) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", model);
-        body.put("messages", List.of(
-                Map.of("role", "system", "content", system),
-                Map.of("role", "user", "content", user)));
-        body.put("temperature", temperature);
-        body.put("max_tokens", maxTokens);
-        if (jsonMode) {
-            body.put("response_format", Map.of("type", "json_object"));
-        }
         try {
-            JsonNode response = post(baseUrl, apiKey, "/chat/completions", body);
-            return response.path("choices").path(0).path("message").path("content").asText("");
-        } catch (RestClientResponseException e) {
-            // 部分兼容网关不支持 response_format，去掉后重试一次
-            if (jsonMode && e.getStatusCode().value() == HttpStatus.BAD_REQUEST.value()) {
-                body.remove("response_format");
-                JsonNode response = post(baseUrl, apiKey, "/chat/completions", body);
-                return response.path("choices").path(0).path("message").path("content").asText("");
-            }
-            throw new AiUnavailableException("模型调用失败：" + e.getStatusCode().value(), e);
-        }
-    }
-
-    private JsonNode postJson(AiConfigService.Snapshot config, String path, Object body) {
-        return post(config.baseUrl(), config.apiKey(), path, body);
-    }
-
-    private JsonNode post(String baseUrl, String apiKey, String path, Object body) {
-        try {
-            JsonNode response = client(baseUrl).post()
-                    .uri(path)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(mapper.writeValueAsString(body))
-                    .retrieve()
-                    .body(JsonNode.class);
-            if (response == null) {
-                throw new AiUnavailableException("模型返回为空");
-            }
-            return response;
-        } catch (AiUnavailableException e) {
-            throw e;
-        } catch (RestClientResponseException e) {
-            throw e;
+            return chatOnce(baseUrl, apiKey, model, system, user, jsonMode, maxTokens, temperature);
         } catch (Exception e) {
-            throw new AiUnavailableException("模型调用异常：" + e.getMessage(), e);
+            // 部分兼容网关不支持 response_format，去掉后重试一次
+            if (jsonMode) {
+                return chatOnce(baseUrl, apiKey, model, system, user, false, maxTokens, temperature);
+            }
+            throw new AiUnavailableException("模型调用失败：" + e.getMessage(), e);
         }
+    }
+
+    private String chatOnce(String baseUrl, String apiKey, String model, String system, String user,
+                            boolean jsonMode, int maxTokens, double temperature) {
+        OpenAiChatModel chatModel = chatModel(baseUrl, apiKey, model, jsonMode, maxTokens, temperature);
+        String content = chatModel.chat(List.of(
+                        SystemMessage.from(system == null ? "" : system),
+                        UserMessage.from(user == null ? "" : user)))
+                .aiMessage().text();
+        return content == null ? "" : content;
+    }
+
+    private OpenAiChatModel chatModel(String baseUrl, String apiKey, String model, boolean jsonMode,
+                                      int maxTokens, double temperature) {
+        String key = normalize(baseUrl) + "|" + apiKey + "|" + model + "|" + jsonMode + "|"
+                + maxTokens + "|" + temperature;
+        return chatModels.computeIfAbsent(key, ignored -> OpenAiChatModel.builder()
+                .baseUrl(normalize(baseUrl))
+                .apiKey(apiKey)
+                .modelName(model)
+                .temperature(temperature)
+                .maxTokens(maxTokens)
+                .responseFormat(jsonMode ? "json_object" : "text")
+                .timeout(properties.timeout())
+                .build());
+    }
+
+    private OpenAiEmbeddingModel embeddingModel(String baseUrl, String apiKey, String model) {
+        String key = normalize(baseUrl) + "|" + apiKey + "|" + model;
+        return embeddingModels.computeIfAbsent(key, ignored -> OpenAiEmbeddingModel.builder()
+                .baseUrl(normalize(baseUrl))
+                .apiKey(apiKey)
+                .modelName(model)
+                .timeout(properties.timeout())
+                .build());
+    }
+
+    private static String normalize(String baseUrl) {
+        String root = baseUrl == null || baseUrl.isBlank() ? "https://api.openai.com/v1" : baseUrl.trim();
+        return root.endsWith("/") ? root.substring(0, root.length() - 1) : root;
     }
 
     private RestClient client(String baseUrl) {
-        String root = baseUrl == null || baseUrl.isBlank() ? properties.baseUrl() : baseUrl.trim();
-        if (root.endsWith("/")) {
-            root = root.substring(0, root.length() - 1);
-        }
         Duration timeout = properties.timeout();
         return RestClient.builder()
-                .baseUrl(root)
+                .baseUrl(normalize(baseUrl))
                 .requestFactory(new org.springframework.http.client.SimpleClientHttpRequestFactory() {{
                     setConnectTimeout((int) timeout.toMillis());
                     setReadTimeout((int) timeout.toMillis());

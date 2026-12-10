@@ -6,6 +6,9 @@ import com.aiinterview.v2.interview.client.AiClient.AnswerCommand;
 import com.aiinterview.v2.interview.client.AiClient.AnswerResult;
 import com.aiinterview.v2.interview.client.AiClient.JudgeCommand;
 import com.aiinterview.v2.interview.client.AiClient.JudgeResult;
+import com.aiinterview.v2.interview.client.KnowledgeClient;
+import com.aiinterview.v2.interview.client.KnowledgeClient.Hit;
+import com.aiinterview.v2.interview.client.KnowledgeClient.SearchView;
 import com.aiinterview.v2.interview.entity.Answer;
 import com.aiinterview.v2.interview.entity.Utterance;
 import com.aiinterview.v2.interview.repository.AnswerRepository;
@@ -34,8 +37,11 @@ public class Coach {
 
     private static final Logger log = LoggerFactory.getLogger(Coach.class);
     private static final int DELTA_SIZE = 24;
+    private static final int RAG_TOP_K = 4;
+    private static final int MAX_RAG_CHARS = 2000;
 
     private final AiClient aiClient;
+    private final KnowledgeClient knowledgeClient;
     private final AnswerRepository answers;
     private final ObjectMapper objectMapper;
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2, runnable -> {
@@ -44,8 +50,10 @@ public class Coach {
         return thread;
     });
 
-    public Coach(AiClient aiClient, AnswerRepository answers, ObjectMapper objectMapper) {
+    public Coach(AiClient aiClient, KnowledgeClient knowledgeClient, AnswerRepository answers,
+                 ObjectMapper objectMapper) {
         this.aiClient = aiClient;
+        this.knowledgeClient = knowledgeClient;
         this.answers = answers;
         this.objectMapper = objectMapper;
     }
@@ -105,7 +113,8 @@ public class Coach {
         session.send("answer_start", start);
 
         try {
-            ApiResponse<AnswerResult> response = aiClient.answer(new AnswerCommand(question, "", 800));
+            RagContext rag = retrieveRag(session.userId(), question);
+            ApiResponse<AnswerResult> response = aiClient.answer(new AnswerCommand(question, rag.context(), 800));
             AnswerResult result = response == null || !response.success() ? null : response.data();
             if (result == null || result.answer() == null) {
                 session.send("error", Map.of("code", "ANSWER_FAILED", "message", "AI 回答失败"));
@@ -120,7 +129,7 @@ public class Coach {
                 session.send("answer_delta", event);
                 Thread.sleep(25);
             }
-            String ragRefs = objectMapper.writeValueAsString(result.ragRefs() == null ? List.of() : result.ragRefs());
+            String ragRefs = objectMapper.writeValueAsString(rag.refs());
             Map<String, Object> done = new LinkedHashMap<>();
             done.put("answer_id", answerId);
             done.put("answer_text", text);
@@ -135,5 +144,49 @@ public class Coach {
             log.warn("生成参考回答失败 session={}: {}", session.interviewId(), e.getMessage());
             session.send("error", Map.of("code", "ANSWER_FAILED", "message", "AI 回答暂不可用"));
         }
+    }
+
+    /**
+     * 双知识库检索（用户文档 + LLM Wiki）：best-effort，失败置空不阻塞回答。
+     */
+    private RagContext retrieveRag(String userId, String question) {
+        try {
+            ApiResponse<SearchView> response = knowledgeClient.search(
+                    new KnowledgeClient.SearchCommand(userId, question, RAG_TOP_K));
+            SearchView view = response == null || !response.success() ? null : response.data();
+            if (view == null || view.hits() == null || view.hits().isEmpty()) {
+                return RagContext.EMPTY;
+            }
+            StringBuilder context = new StringBuilder();
+            List<Object> refs = new ArrayList<>();
+            for (Hit hit : view.hits()) {
+                if (context.length() >= MAX_RAG_CHARS) {
+                    break;
+                }
+                Map<String, Object> ref = new LinkedHashMap<>();
+                ref.put("source", hit.source() == null ? "doc" : hit.source());
+                ref.put("name", hit.documentName());
+                ref.put("heading", hit.heading());
+                ref.put("score", hit.score());
+                refs.add(ref);
+                if (context.length() > 0) {
+                    context.append("\n\n");
+                }
+                context.append("【").append(hit.source() == null ? "doc" : hit.source())
+                        .append("·").append(hit.documentName()).append("】");
+                if (hit.heading() != null && !hit.heading().isBlank()) {
+                    context.append(hit.heading()).append("\n");
+                }
+                context.append(hit.content());
+            }
+            return new RagContext(context.toString(), refs);
+        } catch (Exception e) {
+            log.debug("知识库检索不可用，跳过 RAG: {}", e.getMessage());
+            return RagContext.EMPTY;
+        }
+    }
+
+    private record RagContext(String context, List<Object> refs) {
+        static final RagContext EMPTY = new RagContext("", List.of());
     }
 }

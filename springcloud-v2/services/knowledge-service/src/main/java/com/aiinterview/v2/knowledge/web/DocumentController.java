@@ -6,6 +6,7 @@ import com.aiinterview.v2.common.security.UserContext;
 import com.aiinterview.v2.knowledge.dto.DocumentView;
 import com.aiinterview.v2.knowledge.dto.SearchRequest;
 import com.aiinterview.v2.knowledge.dto.SearchView;
+import com.aiinterview.v2.knowledge.service.DualSearchService;
 import com.aiinterview.v2.knowledge.service.KnowledgeService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -22,16 +23,18 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 面向 Web/App 的知识库入口：文档上传、列表、删除、重建索引与检索。
+ * 面向 Web/App 的知识库入口：文档上传、列表、删除、重建索引与双库检索。
  */
 @RestController
 @RequestMapping(ApiPaths.KNOWLEDGE)
 public class DocumentController {
 
     private final KnowledgeService knowledgeService;
+    private final DualSearchService dualSearchService;
 
-    public DocumentController(KnowledgeService knowledgeService) {
+    public DocumentController(KnowledgeService knowledgeService, DualSearchService dualSearchService) {
         this.knowledgeService = knowledgeService;
+        this.dualSearchService = dualSearchService;
     }
 
     @GetMapping("/documents")
@@ -63,7 +66,7 @@ public class DocumentController {
 
     @PostMapping("/search")
     public ApiResponse<SearchView> search(@Valid @RequestBody SearchRequest request) {
-        return ApiResponse.ok(knowledgeService.search(UserContext.requireUserId(), request.query(),
+        return ApiResponse.ok(dualSearchService.search(UserContext.requireUserId(), request.query(),
                 request.topK()));
     }
 }

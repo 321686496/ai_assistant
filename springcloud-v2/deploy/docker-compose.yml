@@ -123,6 +123,21 @@ services:
       timeout: 5s
       retries: 20
 
+  # Qdrant 向量库：REST 6333 / gRPC 6334（LangChain4j qdrant 客户端走 gRPC）
+  qdrant:
+    restart: unless-stopped
+    image: qdrant/qdrant:${QDRANT_TAG:-latest}
+    ports:
+      - "${QDRANT_PORT:-6333}:6333"
+      - "${QDRANT_GRPC_PORT:-6334}:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/6333'"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+
   api-gateway:
     restart: unless-stopped
     image: ${V2_IMAGE_PREFIX:-ai-interview-v2}/api-gateway:${V2_IMAGE_TAG:-local}
@@ -238,6 +253,13 @@ services:
     environment:
       <<: *service-env
       SERVER_PORT: 8085
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.openai.com/v1}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_EMBED_MODEL: ${AI_EMBED_MODEL:-text-embedding-3-small}
+      AI_EMBED_DIM: ${AI_EMBED_DIM:-1536}
+      QDRANT_ENABLED: ${QDRANT_ENABLED:-true}
+      QDRANT_HOST: qdrant
+      QDRANT_GRPC_PORT: 6334
     depends_on:
       postgres:
         condition: service_healthy
@@ -245,6 +267,8 @@ services:
         condition: service_healthy
       nacos:
         condition: service_healthy
+      qdrant:
+        condition: service_started
 
   report-service:
     restart: unless-stopped
@@ -335,6 +359,7 @@ volumes:
   minio_data:
   rabbitmq_data:
   nacos_data:
+  qdrant_data:
   audio_data:
   caddy_data:
   caddy_config:
