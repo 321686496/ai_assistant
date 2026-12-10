@@ -150,7 +150,10 @@ public class AiConfigGroupService {
     public AiGroupView enable(String id) {
         AiConfigGroup target = repository.findById(id)
                 .orElseThrow(() -> BusinessException.notFound("GROUP_NOT_FOUND", "配置组不存在"));
-        // 先全部下线再启用目标，避免 partial unique index 冲突
+        // 先全部下线再启用目标，避免 partial unique index 冲突。
+        // target 先加载会先入队，必须先把下线 UPDATE 冲刷到数据库，
+        // 否则事务 flush 时按入队顺序先执行 target 的 enabled=true 更新，
+        // 会与仍处于启用态的其他行触发 uk_ai_config_group_enabled 冲突
         for (AiConfigGroup group : repository.findAll()) {
             if (group.isEnabled()) {
                 group.setEnabled(false);
@@ -158,6 +161,7 @@ public class AiConfigGroupService {
                 repository.save(group);
             }
         }
+        repository.flush();
         target.setEnabled(true);
         target.touch();
         repository.save(target);
