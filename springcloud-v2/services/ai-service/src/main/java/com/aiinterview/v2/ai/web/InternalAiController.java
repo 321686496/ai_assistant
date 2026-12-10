@@ -1,6 +1,6 @@
 package com.aiinterview.v2.ai.web;
 
-import com.aiinterview.v2.ai.service.AiConfigService;
+import com.aiinterview.v2.ai.service.AiConfigGroupService;
 import com.aiinterview.v2.ai.service.AiGateway;
 import com.aiinterview.v2.common.api.ApiResponse;
 import com.aiinterview.v2.common.error.BusinessException;
@@ -8,7 +8,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -24,9 +23,9 @@ import java.util.List;
 public class InternalAiController {
 
     private final AiGateway gateway;
-    private final AiConfigService configService;
+    private final AiConfigGroupService configService;
 
-    public InternalAiController(AiGateway gateway, AiConfigService configService) {
+    public InternalAiController(AiGateway gateway, AiConfigGroupService configService) {
         this.gateway = gateway;
         this.configService = configService;
     }
@@ -80,13 +79,13 @@ public class InternalAiController {
     }
 
     @GetMapping("/config")
-    public ApiResponse<AiConfigService.ConfigView> config() {
-        return ApiResponse.ok(configService.view());
-    }
-
-    @PutMapping("/config")
-    public ApiResponse<AiConfigService.ConfigView> updateConfig(@RequestBody AiConfigService.ConfigCommand command) {
-        return ApiResponse.ok(configService.update(command));
+    public ApiResponse<AiConfigGroupService.AiGroupView> config() {
+        AiConfigGroupService.Snapshot snapshot = configService.snapshot();
+        // 快照不含组 id，这里仅返回运行时生效配置摘要
+        return ApiResponse.ok(new AiConfigGroupService.AiGroupView("", "运行中配置",
+                snapshot.baseUrl(), snapshot.chatModel(), snapshot.answerModel(), snapshot.judgeModel(),
+                snapshot.asrModel(), snapshot.embeddingModel(), 0, true,
+                snapshot.apiKey().isBlank() ? "" : "***configured", ""));
     }
 
     public record JudgeCommand(String transcript) {

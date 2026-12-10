@@ -1,6 +1,5 @@
 package com.aiinterview.v2.admin;
 
-import com.aiinterview.v2.admin.client.AiAdminClient;
 import com.aiinterview.v2.admin.client.InterviewAdminClient;
 import com.aiinterview.v2.admin.client.PaymentAdminClient;
 import com.aiinterview.v2.admin.client.ReportAdminClient;
@@ -8,8 +7,6 @@ import com.aiinterview.v2.admin.client.UserAdminClient;
 import com.aiinterview.v2.admin.dto.AdminPlanCommand;
 import com.aiinterview.v2.admin.dto.AdminPlanView;
 import com.aiinterview.v2.admin.dto.AdminUpdateRequest;
-import com.aiinterview.v2.admin.dto.AiConfigCommand;
-import com.aiinterview.v2.admin.dto.AiConfigView;
 import com.aiinterview.v2.admin.dto.ConfigValueRequest;
 import com.aiinterview.v2.admin.dto.OverviewView;
 import com.aiinterview.v2.admin.dto.PageView;
@@ -50,19 +47,17 @@ public class AdminController {
     private final UserAdminClient userAdminClient;
     private final InterviewAdminClient interviewAdminClient;
     private final ReportAdminClient reportAdminClient;
-    private final AiAdminClient aiAdminClient;
     private final PaymentAdminClient paymentAdminClient;
     private final AdminOverviewService overviewService;
     private final SystemConfigService configService;
 
     public AdminController(UserAdminClient userAdminClient, InterviewAdminClient interviewAdminClient,
-                           ReportAdminClient reportAdminClient, AiAdminClient aiAdminClient,
+                           ReportAdminClient reportAdminClient,
                            PaymentAdminClient paymentAdminClient,
                            AdminOverviewService overviewService, SystemConfigService configService) {
         this.userAdminClient = userAdminClient;
         this.interviewAdminClient = interviewAdminClient;
         this.reportAdminClient = reportAdminClient;
-        this.aiAdminClient = aiAdminClient;
         this.paymentAdminClient = paymentAdminClient;
         this.overviewService = overviewService;
         this.configService = configService;
@@ -162,13 +157,6 @@ public class AdminController {
     public ApiResponse<Map<String, Object>> config() {
         UserContext.requireAdmin();
         Map<String, Object> result = new LinkedHashMap<>(configService.all());
-        try {
-            ApiResponse<AiConfigView> ai = aiAdminClient.getConfig();
-            result.put("ai", ai == null ? null : ai.data());
-        } catch (Exception e) {
-            // AI 配置透传失败不影响系统配置读取。
-            result.put("ai", null);
-        }
         return ApiResponse.ok(result);
     }
 
@@ -181,17 +169,5 @@ public class AdminController {
         result.put("key", key);
         result.put("value", request.value() == null ? "" : request.value());
         return ApiResponse.ok(result);
-    }
-
-    @GetMapping("/ai/config")
-    public ApiResponse<AiConfigView> aiConfig() {
-        UserContext.requireAdmin();
-        return aiAdminClient.getConfig();
-    }
-
-    @PutMapping("/ai/config")
-    public ApiResponse<AiConfigView> updateAiConfig(@RequestBody AiConfigCommand command) {
-        UserContext.requireAdmin();
-        return aiAdminClient.updateConfig(command);
     }
 }
