@@ -12,7 +12,7 @@ networks:
 # 跨机注册：容器内网 IP 业务机访问不到，必须把注册地址改写为公网 IP，
 # 端口保持与宿主机发布端口一致（业务机侧的 DOCKER-USER/安全组按此端口放行）。
 x-service-env: &service-env
-  JAVA_TOOL_OPTIONS: "-Xmx256m -XX:MaxMetaspaceSize=160m -Xss512k"
+  JAVA_TOOL_OPTIONS: "-Xmx192m -XX:MaxMetaspaceSize=160m -Xss512k"
   SPRING_CLOUD_NACOS_DISCOVERY_IP: ${PUBLIC_IP:?PUBLIC_IP 未配置}
   NACOS_SERVER_ADDR: ${NACOS_ADDR:-nacos:8848}
   NACOS_USERNAME: ${NACOS_USERNAME:-nacos}

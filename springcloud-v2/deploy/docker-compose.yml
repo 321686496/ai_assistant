@@ -3,7 +3,7 @@ name: ai-interview-v2
 # 所有业务服务共享的环境变量：注册中心、数据库、消息队列与内部鉴权密钥
 x-service-env: &service-env
   # 单机内存有限，限制每个 JVM 的堆与元空间，避免服务挤爆宿主机
-  JAVA_TOOL_OPTIONS: "-Xmx256m -XX:MaxMetaspaceSize=160m -Xss512k"
+  JAVA_TOOL_OPTIONS: "-Xmx192m -XX:MaxMetaspaceSize=160m -Xss512k"
   NACOS_SERVER_ADDR: "${INFRA_HOST:-192.168.0.251}:8848"
   NACOS_USERNAME: "${NACOS_USERNAME:-nacos}"
   NACOS_PASSWORD: "${NACOS_PASSWORD:-nacos}"
@@ -20,7 +20,7 @@ x-service-env: &service-env
 
 # Gateway 不需要数据库，只需注册中心与 JWT/签名密钥
 x-gateway-env: &gateway-env
-  JAVA_TOOL_OPTIONS: "-Xmx256m -XX:MaxMetaspaceSize=160m -Xss512k"
+  JAVA_TOOL_OPTIONS: "-Xmx192m -XX:MaxMetaspaceSize=160m -Xss512k"
   NACOS_SERVER_ADDR: "${INFRA_HOST:-192.168.0.251}:8848"
   NACOS_USERNAME: "${NACOS_USERNAME:-nacos}"
   NACOS_PASSWORD: "${NACOS_PASSWORD:-nacos}"
