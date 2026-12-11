@@ -3,70 +3,92 @@ package com.aiinterview.v2.knowledge.service;
 import com.aiinterview.v2.common.error.BusinessException;
 import com.aiinterview.v2.knowledge.dto.SearchView;
 import com.aiinterview.v2.knowledge.dto.WikiEntryView;
-import com.aiinterview.v2.knowledge.entity.WikiChunk;
 import com.aiinterview.v2.knowledge.entity.WikiEntry;
 import com.aiinterview.v2.knowledge.repository.WikiChunkRepository;
 import com.aiinterview.v2.knowledge.repository.WikiEntryRepository;
-import dev.langchain4j.data.segment.TextSegment;
-import dev.langchain4j.store.embedding.EmbeddingMatch;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
-import java.util.ArrayList;
-import java.util.Comparator;
+import java.nio.file.Paths;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 /**
- * LLM Wiki 知识库：全局共享的 LLM/AI 知识条目，管理员维护，
- * 与用户私有文档（RAG）构成双知识库。向量存 Qdrant llm_wiki 集合。
+ * LLM Wiki（标准模式）：面向 LLM 的知识库。
+ * 入库 = 上传文件解析 → LLM 深度理解整理成规范 md → 存 wiki_entries（AI 整理失败回退原文直存）；
+ * 索引 = 标题/分类/关键词/摘要，由 {@link WikiRetrievalService} 拼装成 index 清单供 LLM 检索；
+ * 取数 = LLM 查索引定位条目 → 读 md 全文（见 WikiRetrievalService）。
  */
 @Service
 public class WikiService {
 
     private static final Logger log = LoggerFactory.getLogger(WikiService.class);
-    private static final int MAX_CONTENT_CHARS = 800;
 
     private final WikiEntryRepository entries;
     private final WikiChunkRepository chunks;
-    private final TextChunker chunker;
-    private final EmbeddingService embeddingService;
-    private final VectorStore vectorStore;
+    private final DocumentParser parser;
+    private final WikiOrganizer organizer;
+    private final WikiRetrievalService retrievalService;
     private final int chunkSize;
-    private final int chunkOverlap;
-    private final int defaultTopK;
-    private final double minScore;
 
-    public WikiService(WikiEntryRepository entries, WikiChunkRepository chunks, TextChunker chunker,
-                       EmbeddingService embeddingService, VectorStore vectorStore,
-                       @Value("${ai.knowledge.chunk-size:500}") int chunkSize,
-                       @Value("${ai.knowledge.chunk-overlap:80}") int chunkOverlap,
-                       @Value("${ai.knowledge.top-k:4}") int defaultTopK,
-                       @Value("${ai.knowledge.min-score:0.12}") double minScore) {
+    public WikiService(WikiEntryRepository entries, WikiChunkRepository chunks, DocumentParser parser,
+                       WikiOrganizer organizer, WikiRetrievalService retrievalService,
+                       @Value("${ai.knowledge.chunk-size:500}") int chunkSize) {
         this.entries = entries;
         this.chunks = chunks;
-        this.chunker = chunker;
-        this.embeddingService = embeddingService;
-        this.vectorStore = vectorStore;
+        this.parser = parser;
+        this.organizer = organizer;
+        this.retrievalService = retrievalService;
         this.chunkSize = chunkSize;
-        this.chunkOverlap = chunkOverlap;
-        this.defaultTopK = defaultTopK;
-        this.minScore = minScore;
     }
 
-    // ---------- 管理端 ----------
+    // ---------- 入库 ----------
 
+    /**
+     * 上传文件 → AI 解析整理成 md 条目；AI 不可用回退原文直存。
+     */
+    public WikiEntryView ingest(String filename, byte[] bytes) {
+        String name = filename == null || filename.isBlank() ? "document.txt" : filename;
+        try {
+            name = Paths.get(name).getFileName().toString();
+        } catch (Exception ignored) {
+            // 非法路径时退回原始文件名
+        }
+        String type = DocumentParser.fileType(name);
+        if (!DocumentParser.supported(type)) {
+            throw BusinessException.badRequest("UNSUPPORTED_TYPE", "仅支持 txt、md、pdf、docx 文件");
+        }
+        String raw;
+        try {
+            raw = parser.extract(name, bytes);
+        } catch (Exception e) {
+            throw BusinessException.badRequest("PARSE_FAILED", "文档解析失败，请确认文件格式完整");
+        }
+        if (raw == null || raw.isBlank()) {
+            throw BusinessException.badRequest("EMPTY_CONTENT", "文档没有可解析的文本内容");
+        }
+        WikiEntry entry = WikiEntry.processing(UUID.randomUUID().toString(), truncate(name, 200),
+                "", "", raw);
+        entries.save(entry);
+        organizeAndSave(entry, raw);
+        return WikiEntryView.of(entries.findById(entry.getId()).orElse(entry));
+    }
+
+    /**
+     * 手工创建：content 会被 AI 整理成规范 md（AI 不可用时原文直存）。
+     */
     public WikiEntryView create(String title, String category, String tags, String content) {
         validate(title, content);
         WikiEntry entry = WikiEntry.processing(UUID.randomUUID().toString(), title.trim(),
                 category == null ? "" : category.trim(), tags == null ? "" : tags.trim(), content);
         entries.save(entry);
-        indexEntry(entry);
+        organizeAndSave(entry, content);
         return WikiEntryView.of(entries.findById(entry.getId()).orElse(entry));
     }
 
@@ -76,7 +98,7 @@ public class WikiService {
                 .orElseThrow(() -> BusinessException.notFound("WIKI_NOT_FOUND", "Wiki 条目不存在"));
         entry.apply(title.trim(), category, tags, content);
         entries.save(entry);
-        indexEntry(entry);
+        organizeAndSave(entry, content);
         return WikiEntryView.of(entries.findById(entry.getId()).orElse(entry));
     }
 
@@ -86,11 +108,10 @@ public class WikiService {
                 .orElseThrow(() -> BusinessException.notFound("WIKI_NOT_FOUND", "Wiki 条目不存在"));
         chunks.deleteByEntryId(entry.getId());
         entries.delete(entry);
-        vectorStore.removeWiki(entry.getId());
     }
 
     /**
-     * 全量重建向量索引。
+     * 全量重新整理：对既有条目重跑 LLM 整理（AI 不可用时保持原状）。
      */
     public int reindexAll() {
         List<WikiEntry> list = entries.findAllByOrderByUpdatedAtDesc();
@@ -98,13 +119,13 @@ public class WikiService {
         for (WikiEntry entry : list) {
             entry.indexed(entry.getChunkCount());
             entries.save(entry);
-            indexEntry(entry);
+            organizeAndSave(entry, entry.getContent());
             count++;
         }
         return count;
     }
 
-    // ---------- 查询端 ----------
+    // ---------- 查询 ----------
 
     public List<WikiEntryView> list(String category) {
         List<WikiEntry> list = category == null || category.isBlank()
@@ -118,73 +139,16 @@ public class WikiService {
                 .orElseThrow(() -> BusinessException.notFound("WIKI_NOT_FOUND", "Wiki 条目不存在")));
     }
 
-    /**
-     * Wiki 语义检索：Qdrant 全局检索优先，回退 PG 关键词。
-     */
     public SearchView search(String query, Integer topK) {
-        int limit = Math.max(1, Math.min(topK == null ? defaultTopK : topK, 12));
-        if (query == null || query.isBlank()) {
-            return new SearchView(query, retrievalMode(), List.of());
-        }
-        if (vectorStore.available()) {
-            float[] queryVector = embeddingService.embedOne(query);
-            if (queryVector != null) {
-                List<EmbeddingMatch<TextSegment>> matches = vectorStore.searchWiki(queryVector, limit);
-                List<SearchView.Hit> hits = new ArrayList<>();
-                for (EmbeddingMatch<TextSegment> match : matches) {
-                    if (match.score() < minScore) {
-                        continue;
-                    }
-                    hits.add(wikiHit(match, match.score()));
-                }
-                if (!hits.isEmpty()) {
-                    return new SearchView(query, "vector", hits);
-                }
-            }
-        }
-        return keywordSearch(query, limit);
+        return retrievalService.retrieve(query, topK);
     }
 
-    private SearchView keywordSearch(String query, int limit) {
-        List<WikiEntry> all = entries.findAllByOrderByUpdatedAtDesc();
-        List<Scored> scored = new ArrayList<>();
-        for (WikiEntry entry : all) {
-            double score = KeywordScorer.score(query, entry.getTitle() + " " + entry.getTags(),
-                    entry.getContent());
-            if (score >= minScore) {
-                scored.add(new Scored(entry, score));
-            }
-        }
-        scored.sort(Comparator.comparingDouble(Scored::score).reversed());
-        List<SearchView.Hit> hits = scored.stream().limit(limit).map(item -> {
-            WikiEntry entry = item.entry();
-            String content = entry.getContent();
-            if (content.length() > MAX_CONTENT_CHARS) {
-                content = content.substring(0, MAX_CONTENT_CHARS) + "…";
-            }
-            return new SearchView.Hit(entry.getId(), entry.getTitle(), entry.getCategory(),
-                    content, Math.round(item.score() * 1000) / 1000.0, "wiki");
-        }).toList();
-        return new SearchView(query, "keyword", hits);
+    public String indexFile() {
+        return retrievalService.indexMarkdown();
     }
 
-    private SearchView.Hit wikiHit(EmbeddingMatch<TextSegment> match, double score) {
-        TextSegment segment = match.embedded();
-        Map<String, Object> meta = segment == null ? Map.of() : segment.metadata().toMap();
-        String entryId = String.valueOf(meta.getOrDefault("wiki_id", ""));
-        String title = String.valueOf(meta.getOrDefault("title", "未知条目"));
-        String category = String.valueOf(meta.getOrDefault("category", ""));
-        String heading = String.valueOf(meta.getOrDefault("heading_path", ""));
-        String content = segment == null ? "" : segment.text();
-        if (content.length() > MAX_CONTENT_CHARS) {
-            content = content.substring(0, MAX_CONTENT_CHARS) + "…";
-        }
-        return new SearchView.Hit(entryId, title, heading.isEmpty() ? category : heading,
-                content, Math.round(score * 1000) / 1000.0, "wiki");
-    }
-
-    private String retrievalMode() {
-        return vectorStore.available() ? "auto" : "keyword";
+    public boolean aiAvailable() {
+        return organizer.available() && retrievalService.aiAvailable();
     }
 
     public Map<String, Object> stats() {
@@ -192,54 +156,21 @@ public class WikiService {
         view.put("entries", entries.count());
         view.put("ready", entries.countByStatus(WikiEntry.READY));
         view.put("failed", entries.countByStatus(WikiEntry.FAILED));
+        view.put("retrieval", retrievalService.aiAvailable() ? "wiki_index_llm" : "keyword");
+        view.put("organizer", organizer.available() ? "llm" : "raw");
         return view;
     }
 
     // ---------- 内部实现 ----------
 
-    /**
-     * 切片 → 本地向量化 → 写入 Qdrant llm_wiki；失败落 FAILED，可 reindexAll 重试。
-     */
-    private void indexEntry(WikiEntry entry) {
-        chunks.deleteByEntryId(entry.getId());
-        try {
-            String text = entry.getTitle() + "\n" + entry.getContent();
-            List<TextChunker.Chunk> pieces = chunker.chunk(text, chunkSize, chunkOverlap);
-            if (pieces.isEmpty()) {
-                entry.failed("条目没有可索引内容");
-                entries.save(entry);
-                return;
-            }
-            List<WikiChunk> entities = new ArrayList<>(pieces.size());
-            for (int i = 0; i < pieces.size(); i++) {
-                entities.add(new WikiChunk(entry.getId(), i, pieces.get(i).content(), pieces.get(i).heading()));
-            }
-            chunks.saveAll(entities);
-            entry.indexed(entities.size());
-            if (vectorStore.available()) {
-                List<String> texts = entities.stream()
-                        .map(chunk -> chunk.getHeadingPath().isBlank()
-                                ? chunk.getContent()
-                                : chunk.getHeadingPath() + "\n" + chunk.getContent())
-                        .toList();
-                List<float[]> vectors = embeddingService.embed(texts);
-                if (vectors.size() == entities.size()) {
-                    vectorStore.indexWikiChunks(entry.getId(), entry.getTitle(), entry.getCategory(),
-                            entities.stream().map(WikiChunk::getId).toList(),
-                            entities.stream().map(WikiChunk::getContent).toList(),
-                            entities.stream().map(WikiChunk::getHeadingPath).toList(),
-                            vectors);
-                } else {
-                    log.warn("Wiki 向量化数量不匹配，条目以关键词模式就绪 wikiId={}", entry.getId());
-                }
-            }
-            entry.ready(entities.size());
-            entries.save(entry);
-        } catch (Exception e) {
-            log.warn("Wiki 索引失败 wikiId={}: {}", entry.getId(), e.getMessage());
-            entry.failed("索引失败：" + e.getMessage());
-            entries.save(entry);
+    private void organizeAndSave(WikiEntry entry, String rawText) {
+        WikiOrganizer.Organized organized = organizer.organize(rawText);
+        if (organized != null) {
+            entry.applyOrganized(organized.title(), organized.category(), organized.keywords(),
+                    organized.summary(), organized.keywords(), organized.content());
         }
+        entry.ready(1);
+        entries.save(entry);
     }
 
     private void validate(String title, String content) {
@@ -251,6 +182,10 @@ public class WikiService {
         }
     }
 
-    private record Scored(WikiEntry entry, double score) {
+    private static String truncate(String text, int max) {
+        if (text == null) {
+            return "";
+        }
+        return text.length() <= max ? text : text.substring(0, max);
     }
 }

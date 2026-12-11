@@ -1,0 +1,16 @@
+CREATE SCHEMA IF NOT EXISTS ai;
+CREATE TABLE ai.preparation_sessions (
+    id VARCHAR(36) PRIMARY KEY,
+    user_id VARCHAR(128) NOT NULL,
+    title VARCHAR(160) NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE ai.preparation_messages (
+    id VARCHAR(36) PRIMARY KEY,
+    session_id VARCHAR(36) NOT NULL REFERENCES ai.preparation_sessions(id) ON DELETE CASCADE,
+    request_id VARCHAR(36),
+    role VARCHAR(16) NOT NULL,
+    content TEXT NOT NULL,
+    artifacts TEXT NOT NULL DEFAULT '{}',
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

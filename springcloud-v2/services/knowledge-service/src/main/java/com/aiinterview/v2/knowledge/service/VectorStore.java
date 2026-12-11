@@ -23,7 +23,8 @@ import java.util.Map;
 import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
 
 /**
- * Qdrant 向量库封装：用户文档（interview_docs）与全局 LLM Wiki（llm_wiki）两个集合。
+ * Qdrant 向量库封装：用户文档集合（interview_docs），RAG 文档库检索专用。
+ * Wiki 已改为"AI 整理 md + index 索引"模式，不走向量检索。
  * 未启用 Qdrant 或调用失败时由调用方回退关键词检索。
  */
 @Service
@@ -32,14 +33,11 @@ public class VectorStore {
     private static final Logger log = LoggerFactory.getLogger(VectorStore.class);
 
     private final QdrantEmbeddingStore docsStore;
-    private final QdrantEmbeddingStore wikiStore;
     private final boolean enabled;
 
     public VectorStore(@Qualifier("docsEmbeddingStore") ObjectProvider<QdrantEmbeddingStore> docsStore,
-                       @Qualifier("wikiEmbeddingStore") ObjectProvider<QdrantEmbeddingStore> wikiStore,
                        @Value("${ai.vector.enabled:false}") boolean enabled) {
         this.docsStore = docsStore.getIfAvailable();
-        this.wikiStore = wikiStore.getIfAvailable();
         this.enabled = enabled && this.docsStore != null;
     }
 
@@ -79,37 +77,6 @@ public class VectorStore {
         }
     }
 
-    /**
-     * Wiki 切片入库：全局共享，无 userId 过滤。
-     */
-    public int indexWikiChunks(String entryId, String title, String category,
-                               List<Long> chunkIds, List<String> contents, List<String> headings,
-                               List<float[]> vectors) {
-        if (!enabled || wikiStore == null || chunkIds.isEmpty()) {
-            return 0;
-        }
-        try {
-            List<TextSegment> segments = new ArrayList<>(chunkIds.size());
-            List<Embedding> embeddings = new ArrayList<>(chunkIds.size());
-            List<String> ids = new ArrayList<>(chunkIds.size());
-            for (int i = 0; i < chunkIds.size(); i++) {
-                Map<String, Object> meta = new HashMap<>();
-                meta.put("wiki_id", entryId);
-                meta.put("title", title == null ? "" : title);
-                meta.put("category", category == null ? "" : category);
-                meta.put("chunk_index", i);
-                meta.put("heading_path", headings.get(i) == null ? "" : headings.get(i));
-                segments.add(TextSegment.from(contents.get(i), Metadata.from(meta)));
-                embeddings.add(new Embedding(vectors.get(i)));
-                ids.add(String.valueOf(chunkIds.get(i)));
-            }
-            wikiStore.addAll(ids, embeddings, segments);
-            return ids.size();
-        } catch (Exception e) {
-            throw new IllegalStateException("Qdrant Wiki 向量写入失败: " + e.getMessage(), e);
-        }
-    }
-
     public List<EmbeddingMatch<TextSegment>> searchDocs(float[] queryVector, String userId, int limit) {
         if (!enabled) {
             return List.of();
@@ -125,18 +92,6 @@ public class VectorStore {
         }
     }
 
-    public List<EmbeddingMatch<TextSegment>> searchWiki(float[] queryVector, int limit) {
-        if (!enabled || wikiStore == null) {
-            return List.of();
-        }
-        try {
-            return search(wikiStore, queryVector, null, limit);
-        } catch (Exception e) {
-            log.warn("Qdrant Wiki 检索失败，回退关键词: {}", e.getMessage());
-            return List.of();
-        }
-    }
-
     public void removeDoc(String documentId) {
         if (!enabled) {
             return;
@@ -145,17 +100,6 @@ public class VectorStore {
             docsStore.removeAll(metadataKey("document_id").isEqualTo(documentId));
         } catch (Exception e) {
             log.warn("Qdrant 删除文档向量失败 documentId={}: {}", documentId, e.getMessage());
-        }
-    }
-
-    public void removeWiki(String entryId) {
-        if (!enabled || wikiStore == null) {
-            return;
-        }
-        try {
-            wikiStore.removeAll(metadataKey("wiki_id").isEqualTo(entryId));
-        } catch (Exception e) {
-            log.warn("Qdrant 删除 Wiki 向量失败 wikiId={}: {}", entryId, e.getMessage());
         }
     }
 

@@ -18,9 +18,9 @@ import org.springframework.context.annotation.Configuration;
 import java.util.concurrent.TimeUnit;
 
 /**
- * LangChain4j + Qdrant 装配：
- * - EmbeddingModel：由 EmbeddingService 按 AI 配置组动态构建（见 AiGroupConfigProvider），此处不再静态装配；
- * - QdrantClient / 两个集合的 EmbeddingStore（interview_docs 用户文档、llm_wiki 全局知识）。
+ * Qdrant 装配（RAG 文档库专用，集合 interview_docs）：
+ * - 向量化模型由 EmbeddingService 基于 AiGroupConfigProvider 动态构建，此处不装配；
+ * - LLM Wiki 已改为"AI 整理 md + index 索引"模式，不使用向量库。
  */
 @Configuration
 public class VectorStoreConfig {
@@ -50,20 +50,6 @@ public class VectorStoreConfig {
     public QdrantEmbeddingStore docsEmbeddingStore(
             QdrantClient qdrantClient,
             @Value("${ai.vector.docs-collection:interview_docs}") String collection,
-            @Value("${ai.knowledge.embed-dim:1536}") int dim) {
-        logCollectionDim(collection, dim);
-        ensureCollection(qdrantClient, collection, dim);
-        return QdrantEmbeddingStore.builder()
-                .client(qdrantClient)
-                .collectionName(collection)
-                .build();
-    }
-
-    @Bean
-    @ConditionalOnProperty(name = "ai.vector.enabled", havingValue = "true")
-    public QdrantEmbeddingStore wikiEmbeddingStore(
-            QdrantClient qdrantClient,
-            @Value("${ai.vector.wiki-collection:llm_wiki}") String collection,
             @Value("${ai.knowledge.embed-dim:1536}") int dim) {
         logCollectionDim(collection, dim);
         ensureCollection(qdrantClient, collection, dim);

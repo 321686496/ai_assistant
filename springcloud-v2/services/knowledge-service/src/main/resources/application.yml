@@ -72,15 +72,16 @@ ai:
     min-score: ${KB_MIN_SCORE:0.12}
     max-chunks-per-doc: ${KB_MAX_CHUNKS_PER_DOC:400}
     retrieval-mode: ${KB_RETRIEVAL_MODE:auto}
-    # 向量化：本地 LangChain4j 直连 OpenAI 兼容网关；未配置密钥时回退关键词检索
+    # AI 配置：优先读取 ai-service 的 AI 配置组（AiGroupConfigProvider），回退本服务环境变量
     ai-base-url: ${AI_BASE_URL:https://api.openai.com/v1}
     ai-api-key: ${AI_API_KEY:}
     embedding-model: ${AI_EMBED_MODEL:text-embedding-3-small}
     embed-dim: ${AI_EMBED_DIM:1536}
+    # LLM Wiki：AI 整理入库 + index 索引检索使用的对话模型
+    chat-model: ${AI_CHAT_MODEL:gpt-4o-mini}
   vector:
-    # Qdrant 向量库（gRPC 端口）；disabled 时向量检索整体关闭，仅关键词
+    # Qdrant 向量库（gRPC 端口），仅服务 RAG 文档库；disabled 时向量检索整体关闭，仅关键词
     enabled: ${QDRANT_ENABLED:true}
     host: ${QDRANT_HOST:localhost}
     port: ${QDRANT_GRPC_PORT:6334}
     docs-collection: ${QDRANT_DOCS_COLLECTION:interview_docs}
-    wiki-collection: ${QDRANT_WIKI_COLLECTION:llm_wiki}

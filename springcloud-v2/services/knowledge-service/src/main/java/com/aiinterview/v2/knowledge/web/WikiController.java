@@ -2,6 +2,7 @@ package com.aiinterview.v2.knowledge.web;
 
 import com.aiinterview.v2.common.api.ApiPaths;
 import com.aiinterview.v2.common.api.ApiResponse;
+import com.aiinterview.v2.common.error.BusinessException;
 import com.aiinterview.v2.common.security.UserContext;
 import com.aiinterview.v2.knowledge.dto.SearchView;
 import com.aiinterview.v2.knowledge.dto.WikiEntryView;
@@ -16,7 +17,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 
@@ -41,6 +44,27 @@ public class WikiController {
     @GetMapping("/{id}")
     public ApiResponse<WikiEntryView> get(@PathVariable String id) {
         return ApiResponse.ok(wikiService.get(id));
+    }
+
+    /**
+     * index 索引文件（markdown 清单），LLM 检索的输入，也可导出人工核对。
+     */
+    @GetMapping("/index")
+    public ApiResponse<String> index() {
+        return ApiResponse.ok(wikiService.indexFile());
+    }
+
+    /**
+     * 上传文件 → AI 深度理解整理成 md 条目（标准入库流程）。
+     */
+    @PostMapping("/ingest")
+    public ApiResponse<WikiEntryView> ingest(@RequestParam("file") MultipartFile file) {
+        UserContext.requireAdmin();
+        try {
+            return ApiResponse.ok(wikiService.ingest(file.getOriginalFilename(), file.getBytes()));
+        } catch (IOException e) {
+            throw BusinessException.badRequest("READ_FAILED", "文件读取失败");
+        }
     }
 
     @PostMapping("/search")

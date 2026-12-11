@@ -215,16 +215,6 @@ public class KnowledgeService {
         vectorStore.removeDoc(document.getId());
     }
 
-    public int reindexGlobal() {
-        List<KnowledgeDocument> list = documents.findByScopeOrderByCreatedAtDesc(KnowledgeDocument.SCOPE_GLOBAL);
-        for (KnowledgeDocument document : list) {
-            document.indexed(document.getChunkCount());
-            documents.save(document);
-            scheduleIndex(document);
-        }
-        return list.size();
-    }
-
     public KnowledgeDocument findGlobal(String documentId) {
         return documents.findById(documentId)
                 .filter(doc -> KnowledgeDocument.SCOPE_GLOBAL.equals(doc.getScope()))

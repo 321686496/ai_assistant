@@ -6,14 +6,14 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import java.time.Instant;
 import java.util.List;
 
-public record WikiEntryView(String id, String title, String category, String tags, String content,
-                            int chunkCount, String status, String error, Instant createdAt,
-                            Instant updatedAt) {
+public record WikiEntryView(String id, String title, String category, String tags, String summary,
+                            String keywords, String content, int chunkCount, String status, String error,
+                            Instant createdAt, Instant updatedAt) {
 
     public static WikiEntryView of(WikiEntry entry) {
         return new WikiEntryView(entry.getId(), entry.getTitle(), entry.getCategory(), entry.getTags(),
-                entry.getContent(), entry.getChunkCount(), entry.getStatus(), entry.getError(),
-                entry.getCreatedAt(), entry.getUpdatedAt());
+                entry.getSummary(), entry.getKeywords(), entry.getContent(), entry.getChunkCount(),
+                entry.getStatus(), entry.getError(), entry.getCreatedAt(), entry.getUpdatedAt());
     }
 
     public static List<WikiEntryView> of(List<WikiEntry> entries) {

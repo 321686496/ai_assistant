@@ -57,3 +57,6 @@ ai:
     asr-model: ${AI_ASR_MODEL:whisper-1}
     embedding-model: ${AI_EMBED_MODEL:text-embedding-3-small}
     timeout: ${AI_TIMEOUT:60s}
+  knowledge:
+    # 面试准备助手通过 MCP 访问知识库服务的公共 Wiki 工具
+    service-url: ${KNOWLEDGE_SERVICE_URL:http://localhost:8085}

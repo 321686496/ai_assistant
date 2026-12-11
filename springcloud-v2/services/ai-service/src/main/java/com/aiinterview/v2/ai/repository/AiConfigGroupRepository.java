@@ -11,6 +11,4 @@ public interface AiConfigGroupRepository extends JpaRepository<AiConfigGroup, St
     Optional<AiConfigGroup> findByEnabledTrue();
 
     List<AiConfigGroup> findAllByOrderByCreatedAtAsc();
-
-    long countByEnabledTrue();
 }

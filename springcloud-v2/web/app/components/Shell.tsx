@@ -8,6 +8,7 @@ import { Logo } from "./Logo";
 
 const NAV = [
   { href: "/home", label: "工作台" },
+  { href: "/prepare", label: "面试备考" },
   { href: "/kb", label: "知识库" },
   { href: "/billing", label: "会员" },
   { href: "/account", label: "账号" },

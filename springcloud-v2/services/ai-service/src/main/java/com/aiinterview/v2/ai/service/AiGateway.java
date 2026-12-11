@@ -3,7 +3,11 @@ package com.aiinterview.v2.ai.service;
 import com.aiinterview.v2.ai.config.AiProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.openai.OpenAiChatModel;
@@ -188,6 +192,24 @@ public class AiGateway {
         return chat(config.baseUrl(), config.apiKey(),
                 model == null || model.isBlank() ? config.chatModel() : model,
                 system, user, jsonMode, maxTokens, temperature);
+    }
+
+    public PreparationModel preparationModel() {
+        AiConfigGroupService.Snapshot config = configService.snapshot();
+        if (config.apiKey().isBlank()) {
+            throw new AiUnavailableException("未配置模型密钥");
+        }
+        OpenAiChatModel model = chatModel(config.baseUrl(), config.apiKey(), config.chatModel(), false,
+                1800, 0.3);
+        return (messages, tools) -> model.chat(ChatRequest.builder()
+                .messages(messages)
+                .toolSpecifications(tools)
+                .build());
+    }
+
+    @FunctionalInterface
+    public interface PreparationModel {
+        ChatResponse chat(List<ChatMessage> messages, List<ToolSpecification> tools);
     }
 
     // ---------- 内部实现 ----------

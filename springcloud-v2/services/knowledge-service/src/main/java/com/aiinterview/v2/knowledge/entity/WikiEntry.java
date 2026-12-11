@@ -29,6 +29,12 @@ public class WikiEntry {
     @Column(nullable = false, length = 500)
     private String tags;
 
+    @Column(nullable = false, length = 1000)
+    private String summary;
+
+    @Column(nullable = false, length = 500)
+    private String keywords;
+
     @Column(nullable = false, columnDefinition = "text")
     private String content;
 
@@ -57,6 +63,8 @@ public class WikiEntry {
         entry.title = title;
         entry.category = category == null ? "" : category;
         entry.tags = tags == null ? "" : tags;
+        entry.summary = "";
+        entry.keywords = "";
         entry.content = content;
         entry.chunkCount = 0;
         entry.status = PROCESSING;
@@ -94,6 +102,14 @@ public class WikiEntry {
         this.updatedAt = Instant.now();
     }
 
+    public void applyOrganized(String title, String category, String tags, String summary,
+                               String keywords, String content) {
+        apply(title, category, tags, content);
+        this.summary = summary == null ? "" : summary;
+        this.keywords = keywords == null ? "" : keywords;
+        this.updatedAt = Instant.now();
+    }
+
     public String getId() {
         return id;
     }
@@ -108,6 +124,14 @@ public class WikiEntry {
 
     public String getTags() {
         return tags;
+    }
+
+    public String getSummary() {
+        return summary;
+    }
+
+    public String getKeywords() {
+        return keywords;
     }
 
     public String getContent() {

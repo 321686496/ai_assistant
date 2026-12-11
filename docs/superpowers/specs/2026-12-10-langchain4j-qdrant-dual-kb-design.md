@@ -99,3 +99,13 @@ wiki_chunks 不再需要 embedding/dim 列（向量全在 Qdrant）。docs 的 c
 - web/mobile 前端 Wiki 管理界面（后端 API 先行，前端另行迭代）。
 - Milvus/pgvector 兼容层、混合检索 reranker、多租户 wiki 分组。
 - ai-service 对外流式输出改造。
+
+## 修订（2026-12-10 二次评审）：LLM Wiki 改为"AI 整理 md + index 索引"模式
+
+初版将 Wiki 实现为向量库检索，与需求方确认后按标准 LLM Wiki 模式重做：
+
+**入库**：`POST /api/v2/knowledge/wiki/ingest` 上传文件 → 解析文本 → LLM 深度理解重写成规范 md（title/category/keywords/summary/content，JSON 输出）→ 存 `wiki_entries`（AI 失败回退原文直存）→ 自动纳入 index。Flyway `V3__wiki_ai_index.sql` 增加 summary/keywords 字段。
+
+**取数**：提问 → `WikiRetrievalService` 构建 index 索引清单（每行 `id | 标题 | 分类 | 关键词 | 摘要`）→ LLM 读索引选出相关条目 id → 读取 md 全文作为 Hit（source=wiki）返回 → 上层回答模型整理后响应。`GET /wiki/index` 可查看索引文件。AI 不可用时降级关键词匹配。
+
+**边界调整**：Qdrant 仅服务 RAG 文档库（`interview_docs`）；Wiki 不再切片入向量库，`wiki_chunks` 表保留但仅作历史兼容，检索不依赖。knowledge-service 对话模型经 `WikiChatClient` 从 AI 配置组（`AiGroupConfigProvider`）动态构建，与 EmbeddingService 同源，配置组切换自动生效。

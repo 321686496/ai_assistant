@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { asArray, asRecord, get, post, toEpochSeconds } from "@/lib/api";
@@ -114,6 +115,14 @@ function HomeContent() {
           {liveStatus === "recording" ? <span className="rec-dot" /> : <span className="rec-dot" style={{ animation: "none" }} />}
           开始实时面试
         </button>
+      </section>
+
+      <section className="card prepare-home-entry">
+        <div>
+          <h2>面试备考</h2>
+          <p className="hint">按目标岗位梳理复习重点、练习面试题，或制定备考计划。</p>
+        </div>
+        <Link href="/prepare" className="prepare-home-link">进入备考</Link>
       </section>
 
       {/* 模拟面试 */}
