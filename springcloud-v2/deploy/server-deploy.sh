@@ -86,6 +86,16 @@ echo "[deploy] 构建镜像（标签：$COMMIT_SHA）"
 export V2_IMAGE_TAG="$COMMIT_SHA"
 "${COMPOSE[@]}" build
 
+# knowledge-service / payment-service 运行在中间件机，不在本机 compose 中，需单独构建后同步
+MIGRATED_SERVICES=(knowledge-service payment-service)
+for svc in "${MIGRATED_SERVICES[@]}"; do
+  echo "[deploy] 构建迁出服务镜像：$svc"
+  docker build -f "$DEPLOY_DIR/Dockerfile.java" \
+    --build-arg "SERVICE_DIR=$svc" \
+    -t "${V2_IMAGE_PREFIX:-ai-interview-v2}/${svc}:${COMMIT_SHA}" \
+    "$REPO_DIR/springcloud-v2"
+done
+
 echo "[deploy] 启动基础设施与业务服务"
 "${COMPOSE[@]}" up -d --remove-orphans
 
@@ -95,6 +105,14 @@ for i in $(seq 1 36); do
   if curl -fsS --max-time 5 "$health_url" | grep -q '"status":"UP"'; then
     echo "[deploy] 部署成功：$COMMIT_SHA"
     "${COMPOSE[@]}" ps
+    # 迁出服务需要把新镜像同步到中间件机，否则对端仍在跑旧镜像
+    if [[ "${SYNC_MIGRATED_SERVICES:-1}" == "1" ]]; then
+      if bash "$DEPLOY_DIR/infra/sync-services.sh" "$COMMIT_SHA"; then
+        echo "[deploy] 迁出服务已同步到中间件机"
+      else
+        echo "[deploy] 警告：迁出服务同步失败，请在业务机手动执行 $DEPLOY_DIR/infra/sync-services.sh $COMMIT_SHA" >&2
+      fi
+    fi
     exit 0
   fi
   sleep 5

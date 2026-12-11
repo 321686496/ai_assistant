@@ -91,12 +91,14 @@ docker compose -f docker-compose.services.yml --env-file .env up -d         # �
 
 ### 镜像同步
 
-CI 只在业务机上构建镜像，迁出的服务需要单独同步：
+`server-deploy.sh` 除了构建本机 compose 中的服务，还会额外构建 `knowledge-service`、`payment-service`，并在网关健康检查通过后自动执行 `deploy/infra/sync-services.sh <提交SHA>` 完成同步。同步失败只告警不中断部署，此时手动补执行即可：
 
 ```bash
 # 业务机执行（需要业务机 → 中间件机 SSH 免密，见 firewall.sh 同目录）
 bash /opt/ai-interview-v2/src/springcloud-v2/deploy/infra/sync-services.sh [标签]
 ```
+
+不需要自动同步时可在部署前设置 `SYNC_MIGRATED_SERVICES=0`。
 
 ### 安全约束（两台机器不在同一内网，只能走公网）
 
