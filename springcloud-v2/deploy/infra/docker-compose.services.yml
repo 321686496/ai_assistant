@@ -1,0 +1,60 @@
+name: ai-interview-v2-services
+
+# 从业务机（59.80.19.15）迁出、运行在中间件机（59.80.19.88）上的微服务。
+# 与 infra 项目共享 ai-interview-v2-infra_default 网络，
+# 因此可以直接用服务名访问 postgres / rabbitmq / qdrant / nacos。
+
+networks:
+  infra:
+    external: true
+    name: ai-interview-v2-infra_default
+
+# 跨机注册：容器内网 IP 业务机访问不到，必须把注册地址改写为公网 IP，
+# 端口保持与宿主机发布端口一致（业务机侧的 DOCKER-USER/安全组按此端口放行）。
+x-service-env: &service-env
+  JAVA_TOOL_OPTIONS: "-Xmx256m -XX:MaxMetaspaceSize=160m -Xss512k"
+  SPRING_CLOUD_NACOS_DISCOVERY_IP: ${PUBLIC_IP:?PUBLIC_IP 未配置}
+  NACOS_SERVER_ADDR: ${NACOS_ADDR:-nacos:8848}
+  NACOS_USERNAME: ${NACOS_USERNAME:-nacos}
+  NACOS_PASSWORD: ${NACOS_PASSWORD:?NACOS_PASSWORD 未配置}
+  DB_URL: jdbc:postgresql://${DB_HOST:-postgres}:5432/${POSTGRES_DB:-ai_interview_v2}
+  DB_USERNAME: ${POSTGRES_USER:-ai_interview}
+  DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 未配置}
+  JWT_SECRET: ${JWT_SECRET:?JWT_SECRET 未配置}
+  GATEWAY_SIGNATURE_SECRET: ${GATEWAY_SIGNATURE_SECRET:?GATEWAY_SIGNATURE_SECRET 未配置}
+  GATEWAY_SECRET: ${GATEWAY_SIGNATURE_SECRET:?GATEWAY_SIGNATURE_SECRET 未配置}
+  INTERNAL_TOKEN: ${INTERNAL_TOKEN:?INTERNAL_TOKEN 未配置}
+  RABBITMQ_ADDRESSES: ${RABBITMQ_ADDR:-rabbitmq:5672}
+  RABBITMQ_USERNAME: ${RABBITMQ_USER:-ai_interview}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD 未配置}
+
+services:
+  knowledge-service:
+    restart: unless-stopped
+    image: ${V2_IMAGE_PREFIX:-ai-interview-v2}/knowledge-service:${V2_IMAGE_TAG:-local}
+    environment:
+      <<: *service-env
+      SERVER_PORT: 8085
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.openai.com/v1}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_EMBED_MODEL: ${AI_EMBED_MODEL:-text-embedding-3-small}
+      AI_EMBED_DIM: ${AI_EMBED_DIM:-1536}
+      QDRANT_ENABLED: ${QDRANT_ENABLED:-true}
+      QDRANT_HOST: ${QDRANT_ADDR:-qdrant}
+      QDRANT_GRPC_PORT: 6334
+    ports:
+      - "${KNOWLEDGE_PORT:-8085}:8085"
+    networks:
+      - infra
+
+  payment-service:
+    restart: unless-stopped
+    image: ${V2_IMAGE_PREFIX:-ai-interview-v2}/payment-service:${V2_IMAGE_TAG:-local}
+    environment:
+      <<: *service-env
+      SERVER_PORT: 8087
+      PAYMENT_CHANNEL: ${PAYMENT_CHANNEL:-dummy}
+    ports:
+      - "${PAYMENT_PORT:-8087}:8087"
+    networks:
+      - infra

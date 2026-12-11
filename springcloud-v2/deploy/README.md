@@ -61,6 +61,49 @@ bash /opt/ai-interview-v2/deploy.sh <40位提交SHA>
 
 部署固定在传入的 SHA。回滚就是再次执行脚本并传入上一个可用提交的 SHA。
 
+## 基础设施独立部署
+
+基础中间件与注册中心已从业务机拆出，独立部署在 `59.80.19.88`：
+
+| 组件 | 位置 | 端口 |
+| --- | --- | --- |
+| PostgreSQL / Redis / RabbitMQ / Qdrant / Nacos | `59.80.19.88`（`deploy/infra/docker-compose.yml`） | 5432 / 6379 / 5672（15672 管理台）/ 6333、6334 / 8848（9848 为客户端 gRPC） |
+| knowledge-service / payment-service | `59.80.19.88`（`deploy/infra/docker-compose.services.yml`） | 8085 / 8087 |
+| MinIO / 其余业务服务 / Caddy | `59.80.19.15` | 内部 + 18080 |
+
+业务机通过 `.env` 中的 `INFRA_HOST` 指向中间件机（现为 `59.80.19.88`），compose 的 `NACOS_SERVER_ADDR`、`DB_URL`、`RABBITMQ_ADDRESSES`、`KNOWLEDGE_SERVICE_URL` 均由该变量拼接。
+
+中间件机上的操作：
+
+```bash
+cd /opt/ai-interview-v2-infra
+docker compose --env-file .env up -d                                        # 中间件 + Nacos
+docker compose -f docker-compose.services.yml --env-file .env up -d         # 迁出的两个微服务
+```
+
+### 跨机注册与调用
+
+两台机器不在同一内网，容器内网 IP 互不可达，因此：
+
+1. 迁到 `59.80.19.88` 的服务用 `SPRING_CLOUD_NACOS_DISCOVERY_IP=59.80.19.88` 覆盖注册地址，端口即宿主机发布端口。
+2. 业务机上的 `user-service`、`ai-service` 需要被对端调用，同样用 `PUBLIC_HOST=59.80.19.15` 覆盖注册地址，并发布 8082 / 8084。
+3. `payment-service → user-service`、`knowledge-service → ai-service` 的调用因此走公网 IP，由安全组 + `DOCKER-USER` 按源地址限制。
+
+### 镜像同步
+
+CI 只在业务机上构建镜像，迁出的服务需要单独同步：
+
+```bash
+# 业务机执行（需要业务机 → 中间件机 SSH 免密，见 firewall.sh 同目录）
+bash /opt/ai-interview-v2/src/springcloud-v2/deploy/infra/sync-services.sh [标签]
+```
+
+### 安全约束（两台机器不在同一内网，只能走公网）
+
+1. 云安全组只对业务机放行中间件端口，源地址 `59.80.19.15/32`；反向只对中间件机放行 8082 / 8084，源地址 `59.80.19.88/32`。
+2. 机器上用 `DOCKER-USER` 链再兜一层，`infra-firewall.service` 开机自动重放规则（脚本 `/opt/ai-interview-v2-infra/firewall.sh`）。规则必须用 `-i <公网网卡>` 限定来源接口，否则会连容器之间的访问一起拦掉。
+3. 数据库账号密码、`JWT_SECRET`、`GATEWAY_SIGNATURE_SECRET`、`INTERNAL_TOKEN`、`NACOS_*` 在两台机器的 `.env` 中必须完全一致。
+
 ## 资源要求
 
-整套服务（9 个 Java 服务 + PostgreSQL + Redis + RabbitMQ + MinIO + Nacos + Web + Caddy）在 4G 内存的单机上属于紧平衡状态，已通过 `JAVA_TOOL_OPTIONS` 限制单服务堆内存。若并发测试明显卡顿，优先升级内存到 8G 以上。
+业务机（`59.80.19.15`）4G 内存跑 7 个 Java 服务 + MinIO + Web + Caddy；中间件机（`59.80.19.88`）4G 内存跑 PostgreSQL/Redis/RabbitMQ/Qdrant/Nacos + 2 个 Java 服务。单服务堆内存由 `JAVA_TOOL_OPTIONS` 限制在 `-Xmx256m`，两台的剩余内存都只剩数百 MB，继续扩容前优先迁移服务或下调堆上限。

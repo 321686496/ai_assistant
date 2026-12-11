@@ -40,6 +40,11 @@ function notifyUnauthorized(): void {
   }
 }
 
+/** 凭证校验类接口：401 是"账号或密码不正确"，不是会话过期 */
+function isCredentialPath(path: string): boolean {
+  return path === "/auth/login" || path === "/auth/register";
+}
+
 function extractError(payload: unknown, status: number): string {
   if (payload && typeof payload === "object") {
     const body = payload as Record<string, unknown>;
@@ -73,11 +78,6 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(0, "网络异常，请检查服务是否可用");
   }
 
-  if (res.status === 401) {
-    notifyUnauthorized();
-    throw new ApiError(401, "登录已过期，请重新登录");
-  }
-
   const text = await res.text();
   let payload: unknown = null;
   if (text) {
@@ -86,6 +86,15 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     } catch {
       payload = text;
     }
+  }
+
+  if (res.status === 401) {
+    // 登录/注册接口的 401 表示账号或密码不正确，不能按会话过期处理
+    if (isCredentialPath(path)) {
+      throw new ApiError(401, extractError(payload, 401));
+    }
+    notifyUnauthorized();
+    throw new ApiError(401, "登录已过期，请重新登录");
   }
 
   if (!res.ok) {
