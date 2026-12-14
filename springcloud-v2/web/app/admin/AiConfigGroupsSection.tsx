@@ -7,6 +7,18 @@ import { useCallback, useEffect, useState } from "react";
 import { asArray, asRecord, del, get, post, put } from "@/lib/api";
 import { showToast } from "../components/Toast";
 
+const MODEL_FIELDS = [
+  ["chat", "chatModel", "对话模型"],
+  ["answer", "answerModel", "实时参考回答模型"],
+  ["judge", "judgeModel", "问题判定模型"],
+  ["asr", "asrModel", "语音识别模型"],
+  ["embedding", "embeddingModel", "向量模型"],
+] as const;
+
+type ModelRole = (typeof MODEL_FIELDS)[number][0];
+type PlatformView = { baseUrl: string; apiKeyMasked: string };
+type PlatformForm = PlatformView & { apiKey: string };
+
 interface AiGroup {
   id: string;
   name: string;
@@ -20,6 +32,7 @@ interface AiGroup {
   enabled: boolean;
   apiKeyMasked: string;
   remark: string;
+  platforms: Partial<Record<ModelRole, PlatformView>>;
 }
 
 interface GroupForm {
@@ -33,11 +46,12 @@ interface GroupForm {
   embeddingModel: string;
   embedDim: string;
   remark: string;
+  platforms: Partial<Record<ModelRole, PlatformForm>>;
 }
 
 const EMPTY_FORM: GroupForm = {
   name: "", baseUrl: "", apiKey: "", chatModel: "", answerModel: "",
-  judgeModel: "", asrModel: "", embeddingModel: "", embedDim: "1536", remark: "",
+  judgeModel: "", asrModel: "", embeddingModel: "", embedDim: "1536", remark: "", platforms: {},
 };
 
 function normalize(raw: unknown): AiGroup[] {
@@ -54,6 +68,12 @@ function normalize(raw: unknown): AiGroup[] {
     enabled: Boolean(item.enabled),
     apiKeyMasked: String(item.apiKeyMasked ?? item.api_key_masked ?? ""),
     remark: String(item.remark ?? ""),
+    platforms: Object.fromEntries(MODEL_FIELDS.flatMap(([role]) => {
+      const platform = asRecord(asRecord(item.platforms)[role]);
+      return typeof platform.baseUrl === "string" ? [[role, {
+        baseUrl: platform.baseUrl, apiKeyMasked: String(platform.apiKeyMasked ?? ""),
+      }]] : [];
+    })),
   }));
 }
 
@@ -84,6 +104,9 @@ export default function AiConfigGroupsSection() {
       judgeModel: group.judgeModel, asrModel: group.asrModel,
       embeddingModel: group.embeddingModel, embedDim: String(group.embedDim),
       remark: group.remark,
+      platforms: Object.fromEntries(Object.entries(group.platforms).map(([role, platform]) =>
+        [role, { ...platform, apiKey: "" }],
+      )),
     });
     setEditingId(group.id);
   }
@@ -100,6 +123,9 @@ export default function AiConfigGroupsSection() {
         embeddingModel: form.embeddingModel,
         embedDim: Number(form.embedDim) || 1536,
         remark: form.remark,
+        platforms: Object.fromEntries(Object.entries(form.platforms).map(([role, platform]) =>
+          [role, { baseUrl: platform.baseUrl, apiKey: platform.apiKey || undefined }],
+        )),
       };
       if (editingId === "new") {
         await post("/ai/config-groups", payload);
@@ -163,16 +189,11 @@ export default function AiConfigGroupsSection() {
           <div className="form-grid">
             {([
               ["name", "配置组名称（如：生产-DeepSeek）"],
-              ["baseUrl", "API Base URL"],
-              ["apiKey", "API Key（编辑时留空表示不修改）"],
-              ["chatModel", "对话模型"],
-              ["answerModel", "实时回答模型"],
-              ["judgeModel", "评分模型"],
-              ["asrModel", "语音识别模型"],
-              ["embeddingModel", "向量模型"],
+              ["baseUrl", "共享平台 Base URL"],
+              ["apiKey", "共享平台 API Key（编辑时留空表示不修改）"],
               ["embedDim", "向量维度"],
               ["remark", "备注"],
-            ] as [keyof GroupForm, string][]).map(([key, label]) => (
+            ] as const).map(([key, label]) => (
               <div key={key}>
                 <label>{label}</label>
                 <input
@@ -183,6 +204,46 @@ export default function AiConfigGroupsSection() {
                 />
               </div>
             ))}
+          </div>
+          <div className="form-grid" style={{ marginTop: 16 }}>
+            {MODEL_FIELDS.map(([role, field, label]) => {
+              const platform = form.platforms[role];
+              return (
+                <fieldset key={role} className="card">
+                  <legend>{label}</legend>
+                  <label htmlFor={`${role}-model`}>模型名称</label>
+                  <input id={`${role}-model`} value={form[field]}
+                    onChange={(e) => setForm({ ...form, [field]: e.target.value })} />
+                  <label htmlFor={`${role}-platform`}>平台来源</label>
+                  <select id={`${role}-platform`} value={platform ? "custom" : "shared"}
+                    onChange={(e) => {
+                      const platforms = { ...form.platforms };
+                      if (e.target.value === "custom") {
+                        platforms[role] = { baseUrl: "", apiKey: "", apiKeyMasked: "" };
+                      } else {
+                        delete platforms[role];
+                      }
+                      setForm({ ...form, platforms });
+                    }}>
+                    <option value="shared">使用共享平台</option>
+                    <option value="custom">使用独立平台</option>
+                  </select>
+                  {platform && <>
+                    <label htmlFor={`${role}-url`}>独立平台 Base URL</label>
+                    <input id={`${role}-url`} type="url" value={platform.baseUrl}
+                      onChange={(e) => setForm({ ...form, platforms: {
+                        ...form.platforms, [role]: { ...platform, baseUrl: e.target.value },
+                      } })} />
+                    <label htmlFor={`${role}-key`}>独立平台 API Key</label>
+                    <input id={`${role}-key`} type="password" autoComplete="off" value={platform.apiKey}
+                      placeholder={platform.apiKeyMasked ? `已保存 ${platform.apiKeyMasked}，留空保留` : undefined}
+                      onChange={(e) => setForm({ ...form, platforms: {
+                        ...form.platforms, [role]: { ...platform, apiKey: e.target.value },
+                      } })} />
+                  </>}
+                </fieldset>
+              );
+            })}
           </div>
           <div style={{ marginTop: 12, display: "flex", gap: 8 }}>
             <button className="btn-sm" disabled={saving} onClick={save}>{saving ? "保存中…" : "保存"}</button>
@@ -209,14 +270,20 @@ export default function AiConfigGroupsSection() {
             <span className={`badge ${group.enabled ? "green" : ""}`}>{group.enabled ? "已启用" : "未启用"}</span>
           </div>
           <div className="hint" style={{ marginTop: 6 }}>
-            {group.baseUrl || "（未填 Base URL，用默认）"} · 对话 {group.chatModel} · 向量 {group.embeddingModel}
-            (dim={group.embedDim}) · Key {group.apiKeyMasked || "未配置"}
+            共享平台 {group.baseUrl || "默认 Base URL"} · Key {group.apiKeyMasked || "未配置"}
             {group.remark && <> · {group.remark}</>}
           </div>
+          <ul className="hint">
+            {MODEL_FIELDS.map(([role, field, label]) => (
+              <li key={role}>{label} {group[field]} · {group.platforms[role]?.baseUrl || "共享平台"}
+                {role === "embedding" && ` · ${group.embedDim} 维`}
+              </li>
+            ))}
+          </ul>
           <div style={{ marginTop: 10, display: "flex", gap: 8, flexWrap: "wrap" }}>
             {!group.enabled && <button className="btn-sm" onClick={() => enable(group)}>启用</button>}
             <button className="btn-sm" disabled={testing === group.id} onClick={() => test(group)}>
-              {testing === group.id ? "测试中…" : "试连通"}
+              {testing === group.id ? "测试中…" : "测试对话模型"}
             </button>
             <button className="btn-sm" onClick={() => startEdit(group)}>编辑</button>
             {!group.enabled && <button className="btn-sm" onClick={() => remove(group)}>删除</button>}

@@ -6,7 +6,6 @@ import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -23,17 +22,14 @@ public class WikiChatClient {
     private static final Logger log = LoggerFactory.getLogger(WikiChatClient.class);
 
     private final AiGroupConfigProvider configProvider;
-    private final String chatModel;
     private final ConcurrentHashMap<String, OpenAiChatModel> models = new ConcurrentHashMap<>();
 
-    public WikiChatClient(AiGroupConfigProvider configProvider,
-                          @Value("${ai.knowledge.chat-model:gpt-4o-mini}") String chatModel) {
+    public WikiChatClient(AiGroupConfigProvider configProvider) {
         this.configProvider = configProvider;
-        this.chatModel = chatModel;
     }
 
     public boolean available() {
-        return configProvider.current().enabled();
+        return configProvider.current().chat().enabled();
     }
 
     /**
@@ -56,17 +52,17 @@ public class WikiChatClient {
     }
 
     private OpenAiChatModel chatModel() {
-        AiGroupConfigProvider.GroupConfig config = configProvider.current();
+        AiGroupConfigProvider.ChatConfig config = configProvider.current().chat();
         if (!config.enabled()) {
             return null;
         }
         String trimmed = config.baseUrl().trim();
         final String root = trimmed.endsWith("/") ? trimmed.substring(0, trimmed.length() - 1) : trimmed;
-        String fingerprint = root + "|" + config.apiKey() + "|" + chatModel;
+        String fingerprint = root + "|" + config.apiKey() + "|" + config.model();
         return models.computeIfAbsent(fingerprint, ignored -> OpenAiChatModel.builder()
                 .baseUrl(root)
                 .apiKey(config.apiKey())
-                .modelName(chatModel)
+                .modelName(config.model())
                 .temperature(0.3)
                 .maxTokens(4096)
                 .timeout(Duration.ofSeconds(120))

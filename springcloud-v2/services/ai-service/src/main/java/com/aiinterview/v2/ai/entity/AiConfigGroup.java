@@ -5,7 +5,11 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import java.time.Instant;
+import java.util.Map;
 
 @Entity
 @Table(name = "ai_config_group")
@@ -24,6 +28,21 @@ public class AiConfigGroup {
     /** AES-GCM 加密后的 api_key（CryptoUtil），永不明文落库 */
     @Column(name = "api_key_enc", nullable = false, columnDefinition = "text")
     private String apiKeyEnc = "";
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(nullable = false, columnDefinition = "jsonb")
+    private Map<String, Platform> platforms = Map.of();
+
+    public Map<String, Platform> getPlatforms() {
+        return platforms;
+    }
+
+    public void setPlatforms(Map<String, Platform> platforms) {
+        this.platforms = platforms;
+    }
+
+    public record Platform(String baseUrl, String apiKeyEnc) {
+    }
 
     @Column(name = "chat_model", nullable = false, length = 128)
     private String chatModel = "";

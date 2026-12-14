@@ -1,6 +1,8 @@
 package com.aiinterview.v2.ai.service;
 
 import com.aiinterview.v2.ai.config.AiProperties;
+import com.aiinterview.v2.ai.service.AiConfigGroupService.ModelConfig;
+import com.aiinterview.v2.ai.service.AiConfigGroupService.ModelRole;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -69,12 +71,12 @@ public class AiGateway {
         if (transcript == null || transcript.isBlank()) {
             return new JudgeOutcome(false, "");
         }
-        AiConfigGroupService.Snapshot config = configService.snapshot();
+        ModelConfig config = configService.modelConfig(ModelRole.judge);
         if (config.apiKey().isBlank()) {
             return heuristicJudge(transcript);
         }
         try {
-            String content = chat(config.baseUrl(), config.apiKey(), config.judgeModel(),
+            String content = chat(config.baseUrl(), config.apiKey(), config.model(),
                     JUDGE_SYSTEM, "对话片段：\n" + transcript, true, 256, 0.0);
             String json = JsonExtract.extract(content);
             if (json == null) {
@@ -95,7 +97,7 @@ public class AiGateway {
 
     public AnswerOutcome answer(String question, String ragContext, int maxChars) {
         int limit = maxChars <= 0 ? 320 : Math.min(maxChars, 1200);
-        AiConfigGroupService.Snapshot config = configService.snapshot();
+        ModelConfig config = configService.modelConfig(ModelRole.answer);
         if (config.apiKey().isBlank()) {
             return new AnswerOutcome(devAnswer(), List.of());
         }
@@ -104,7 +106,7 @@ public class AiGateway {
             user += "\n\n参考资料（来自我的知识库）：\n" + ragContext;
         }
         try {
-            String content = chat(config.baseUrl(), config.apiKey(), config.answerModel(),
+            String content = chat(config.baseUrl(), config.apiKey(), config.model(),
                     ANSWER_SYSTEM.formatted(limit), user, false, 512, 0.5);
             String answer = content == null ? "" : content.trim();
             if (answer.length() > limit * 2) {
@@ -120,7 +122,7 @@ public class AiGateway {
     public AsrOutcome transcribe(byte[] wav, int sampleRate) {
         int rate = sampleRate <= 0 ? 16000 : sampleRate;
         int durationMs = (int) Math.round(wav.length / (rate * 2.0) * 1000);
-        AiConfigGroupService.Snapshot config = configService.snapshot();
+        ModelConfig config = configService.modelConfig(ModelRole.asr);
         if (config.apiKey().isBlank()) {
             return new AsrOutcome("", durationMs);
         }
@@ -131,7 +133,7 @@ public class AiGateway {
                 return "audio.wav";
             }
         });
-        form.add("model", config.asrModel());
+        form.add("model", config.model());
         form.add("response_format", "json");
         try {
             JsonNode response = client(config.baseUrl()).post()
@@ -153,13 +155,13 @@ public class AiGateway {
         if (texts == null || texts.isEmpty()) {
             return List.of();
         }
-        AiConfigGroupService.Snapshot config = configService.snapshot();
+        ModelConfig config = configService.modelConfig(ModelRole.embedding);
         if (config.apiKey().isBlank()) {
             throw new AiUnavailableException("未配置模型密钥，无法生成向量");
         }
         try {
             Response<List<Embedding>> response = embeddingModel(config.baseUrl(), config.apiKey(),
-                    config.embeddingModel()).embedAll(texts.stream().map(TextSegment::from).toList());
+                    config.model()).embedAll(texts.stream().map(TextSegment::from).toList());
             List<Embedding> embeddings = response == null ? null : response.content();
             if (embeddings == null || embeddings.size() != texts.size()) {
                 throw new AiUnavailableException("向量返回数量不匹配");
@@ -185,21 +187,21 @@ public class AiGateway {
      * 通用对话，供报告生成等内部场景使用；失败直接抛 503，由调用方决定降级方式。
      */
     public String chat(String system, String user, boolean jsonMode, int maxTokens, double temperature, String model) {
-        AiConfigGroupService.Snapshot config = configService.snapshot();
+        boolean hasModelOverride = model != null && !model.isBlank();
+        ModelConfig config = hasModelOverride ? configService.sharedChatConfig() : configService.modelConfig(ModelRole.chat);
         if (config.apiKey().isBlank()) {
             throw new AiUnavailableException("未配置模型密钥");
         }
-        return chat(config.baseUrl(), config.apiKey(),
-                model == null || model.isBlank() ? config.chatModel() : model,
+        return chat(config.baseUrl(), config.apiKey(), hasModelOverride ? model : config.model(),
                 system, user, jsonMode, maxTokens, temperature);
     }
 
     public PreparationModel preparationModel() {
-        AiConfigGroupService.Snapshot config = configService.snapshot();
+        ModelConfig config = configService.modelConfig(ModelRole.chat);
         if (config.apiKey().isBlank()) {
             throw new AiUnavailableException("未配置模型密钥");
         }
-        OpenAiChatModel model = chatModel(config.baseUrl(), config.apiKey(), config.chatModel(), false,
+        OpenAiChatModel model = chatModel(config.baseUrl(), config.apiKey(), config.model(), false,
                 1800, 0.3);
         return (messages, tools) -> model.chat(ChatRequest.builder()
                 .messages(messages)

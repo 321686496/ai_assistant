@@ -48,23 +48,40 @@ public class AiConfigGroupService {
 
     // ---------- 运行时快照（AiGateway 消费） ----------
 
-    public Snapshot snapshot() {
-        AiConfigGroup group = currentGroup();
+    public enum ModelRole {
+        chat, answer, judge, asr, embedding
+    }
+
+    public ModelConfig modelConfig(ModelRole role) {
+        return modelConfig(currentGroup(), role, true);
+    }
+
+    public ModelConfig sharedChatConfig() {
+        return modelConfig(currentGroup(), ModelRole.chat, false);
+    }
+
+    private ModelConfig modelConfig(AiConfigGroup group, ModelRole role, boolean useIndependentPlatform) {
+        String defaultModel = switch (role) {
+            case chat -> defaults.chatModel();
+            case answer -> defaults.answerModel();
+            case judge -> defaults.judgeModel();
+            case asr -> defaults.asrModel();
+            case embedding -> defaults.embeddingModel();
+        };
         if (group == null) {
-            // 依照规格 4.2，使用空密钥触发启发式降级。
-            return new Snapshot("openai-compatible", defaults.baseUrl(), "",
-                    defaults.chatModel(), defaults.answerModel(), defaults.judgeModel(),
-                    defaults.asrModel(), defaults.embeddingModel());
+            return new ModelConfig(defaults.baseUrl(), "", defaultModel);
         }
-        return new Snapshot(
-                "openai-compatible",
-                firstNonBlank(group.getBaseUrl(), defaults.baseUrl()),
-                CryptoUtil.decrypt(group.getApiKeyEnc(), internalToken),
-                firstNonBlank(group.getChatModel(), defaults.chatModel()),
-                firstNonBlank(group.getAnswerModel(), defaults.answerModel()),
-                firstNonBlank(group.getJudgeModel(), defaults.judgeModel()),
-                firstNonBlank(group.getAsrModel(), defaults.asrModel()),
-                firstNonBlank(group.getEmbeddingModel(), defaults.embeddingModel()));
+        String model = switch (role) {
+            case chat -> group.getChatModel();
+            case answer -> group.getAnswerModel();
+            case judge -> group.getJudgeModel();
+            case asr -> group.getAsrModel();
+            case embedding -> group.getEmbeddingModel();
+        };
+        AiConfigGroup.Platform platform = useIndependentPlatform ? group.getPlatforms().get(role.name()) : null;
+        String baseUrl = platform == null ? firstNonBlank(group.getBaseUrl(), defaults.baseUrl()) : platform.baseUrl();
+        String encryptedKey = platform == null ? group.getApiKeyEnc() : platform.apiKeyEnc();
+        return new ModelConfig(baseUrl, CryptoUtil.decrypt(encryptedKey, internalToken), firstNonBlank(model, defaultModel));
     }
 
     private AiConfigGroup currentGroup() {
@@ -104,7 +121,7 @@ public class AiConfigGroupService {
                 legacy.getOrDefault("judge_model", defaults.judgeModel()),
                 legacy.getOrDefault("asr_model", defaults.asrModel()),
                 legacy.getOrDefault("embedding_model", defaults.embeddingModel()),
-                null, "首次启动自动播种"));
+                null, "首次启动自动播种", null));
         group.setEnabled(true);
         save(group);
         log.info("已从环境变量/旧配置播种默认 AI 配置组 id={}", group.getId());
@@ -177,16 +194,16 @@ public class AiConfigGroupService {
     public TestResult test(String id) {
         AiConfigGroup group = repository.findById(id)
                 .orElseThrow(() -> BusinessException.notFound("GROUP_NOT_FOUND", "配置组不存在"));
-        String apiKey = CryptoUtil.decrypt(group.getApiKeyEnc(), internalToken);
-        if (apiKey.isBlank()) {
+        ModelConfig config = modelConfig(group, ModelRole.chat, true);
+        if (config.apiKey().isBlank()) {
             return new TestResult(false, 0, "未配置 API Key");
         }
         long start = System.currentTimeMillis();
         try {
             dev.langchain4j.model.openai.OpenAiChatModel probe = dev.langchain4j.model.openai.OpenAiChatModel.builder()
-                    .baseUrl(normalize(group.getBaseUrl()))
-                    .apiKey(apiKey)
-                    .modelName(firstNonBlank(group.getChatModel(), defaults.chatModel()))
+                    .baseUrl(normalize(config.baseUrl()))
+                    .apiKey(config.apiKey())
+                    .modelName(config.model())
                     .temperature(0.0)
                     .maxTokens(16)
                     .timeout(java.time.Duration.ofSeconds(20))
@@ -220,6 +237,23 @@ public class AiConfigGroupService {
         if (command.apiKey() != null && !command.apiKey().isBlank()) {
             group.setApiKeyEnc(CryptoUtil.encrypt(command.apiKey().trim(), internalToken));
         }
+        if (command.platforms() != null) {
+            Map<String, AiConfigGroup.Platform> platforms = new LinkedHashMap<>();
+            command.platforms().forEach((role, platform) -> {
+                String baseUrl = platform == null ? "" : firstNonBlank(platform.baseUrl(), "");
+                if (!baseUrl.startsWith("https://") && !baseUrl.startsWith("http://")) {
+                    throw BusinessException.badRequest("INVALID_PLATFORM_URL", "独立平台需要填写 HTTP 或 HTTPS Base URL");
+                }
+                AiConfigGroup.Platform saved = group.getPlatforms().get(role.name());
+                String key = firstNonBlank(platform.apiKey(), "");
+                if (key.isEmpty() && (saved == null || !saved.baseUrl().equals(baseUrl))) {
+                    throw BusinessException.badRequest("EMPTY_PLATFORM_KEY", "新增或更换独立平台时需要填写 API Key");
+                }
+                String encryptedKey = key.isEmpty() ? saved.apiKeyEnc() : CryptoUtil.encrypt(key, internalToken);
+                platforms.put(role.name(), new AiConfigGroup.Platform(baseUrl, encryptedKey));
+            });
+            group.setPlatforms(platforms);
+        }
         Instant now = Instant.now();
         if (group.getCreatedAt() == null) {
             group.setCreatedAt(now);
@@ -238,14 +272,21 @@ public class AiConfigGroupService {
     }
 
     private AiGroupView toView(AiConfigGroup group) {
-        String plain = CryptoUtil.decrypt(group.getApiKeyEnc(), internalToken);
-        String masked = "";
-        if (!plain.isBlank()) {
-            masked = plain.length() <= 4 ? "****" : "***" + plain.substring(plain.length() - 4);
-        }
+        Map<String, PlatformView> platforms = new LinkedHashMap<>();
+        group.getPlatforms().forEach((role, platform) -> platforms.put(role,
+                new PlatformView(platform.baseUrl(), maskKey(platform.apiKeyEnc()))));
         return new AiGroupView(group.getId(), group.getName(), group.getBaseUrl(),
                 group.getChatModel(), group.getAnswerModel(), group.getJudgeModel(), group.getAsrModel(),
-                group.getEmbeddingModel(), group.getEmbedDim(), group.isEnabled(), masked, group.getRemark());
+                group.getEmbeddingModel(), group.getEmbedDim(), group.isEnabled(), maskKey(group.getApiKeyEnc()),
+                group.getRemark(), platforms);
+    }
+
+    private String maskKey(String encrypted) {
+        String plain = CryptoUtil.decrypt(encrypted, internalToken);
+        if (plain.isBlank()) {
+            return "";
+        }
+        return plain.length() <= 4 ? "****" : "***" + plain.substring(plain.length() - 4);
     }
 
     private static String normalize(String baseUrl) {
@@ -261,18 +302,24 @@ public class AiConfigGroupService {
         return firstNonBlank(value, fallback);
     }
 
-    public record Snapshot(String provider, String baseUrl, String apiKey, String chatModel,
-                           String answerModel, String judgeModel, String asrModel, String embeddingModel) {
+    public record ModelConfig(String baseUrl, String apiKey, String model) {
+    }
+
+    public record PlatformView(String baseUrl, String apiKeyMasked) {
+    }
+
+    public record PlatformCommand(String baseUrl, String apiKey) {
     }
 
     public record AiGroupView(String id, String name, String baseUrl, String chatModel, String answerModel,
                               String judgeModel, String asrModel, String embeddingModel, int embedDim,
-                              boolean enabled, String apiKeyMasked, String remark) {
+                              boolean enabled, String apiKeyMasked, String remark, Map<String, PlatformView> platforms) {
     }
 
     public record AiGroupCommand(String name, String baseUrl, String apiKey, String chatModel,
                                  String answerModel, String judgeModel, String asrModel,
-                                 String embeddingModel, Integer embedDim, String remark) {
+                                 String embeddingModel, Integer embedDim, String remark,
+                                 Map<ModelRole, PlatformCommand> platforms) {
     }
 
     public record TestResult(boolean ok, long latencyMs, String error) {

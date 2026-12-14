@@ -26,6 +26,7 @@ public class AiGroupConfigProvider {
     private final String envApiKey;
     private final String envModel;
     private final int envDim;
+    private final String wikiModel;
     private volatile GroupConfig cached;
     private volatile long cachedAt;
 
@@ -34,13 +35,15 @@ public class AiGroupConfigProvider {
                                  @Value("${ai.knowledge.ai-base-url:https://api.openai.com/v1}") String envBaseUrl,
                                  @Value("${ai.knowledge.ai-api-key:}") String envApiKey,
                                  @Value("${ai.knowledge.embedding-model:text-embedding-3-small}") String envModel,
-                                 @Value("${ai.knowledge.embed-dim:1536}") int envDim) {
+                                 @Value("${ai.knowledge.embed-dim:1536}") int envDim,
+                                 @Value("${ai.knowledge.chat-model:}") String wikiModel) {
         this.jdbcTemplate = jdbcTemplate;
         this.internalToken = internalToken;
         this.envBaseUrl = envBaseUrl;
         this.envApiKey = envApiKey;
         this.envModel = envModel;
         this.envDim = envDim;
+        this.wikiModel = wikiModel;
     }
 
     public GroupConfig current() {
@@ -62,25 +65,46 @@ public class AiGroupConfigProvider {
     private GroupConfig load() {
         try {
             List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                    "SELECT base_url, api_key_enc, embedding_model, embed_dim "
-                            + "FROM ai.ai_config_group WHERE enabled = TRUE LIMIT 1");
+                    """
+                    SELECT COALESCE(platforms->'embedding'->>'baseUrl', NULLIF(base_url, '')) AS embedding_url,
+                           COALESCE(platforms->'embedding'->>'apiKeyEnc', api_key_enc) AS embedding_key,
+                           COALESCE(platforms->'chat'->>'baseUrl', NULLIF(base_url, '')) AS chat_url,
+                           COALESCE(platforms->'chat'->>'apiKeyEnc', api_key_enc) AS chat_key,
+                           (platforms->'chat' IS NOT NULL) AS independent_chat, embedding_model, chat_model, embed_dim
+                    FROM ai.ai_config_group WHERE enabled = TRUE LIMIT 1
+                    """);
             if (!rows.isEmpty()) {
                 Map<String, Object> row = rows.get(0);
-                String apiKey = CryptoUtil.decrypt(String.valueOf(row.getOrDefault("api_key_enc", "")), internalToken);
+                String apiKey = CryptoUtil.decrypt((String) row.get("embedding_key"), internalToken);
+                String chatKey = CryptoUtil.decrypt((String) row.get("chat_key"), internalToken);
+                boolean independentChat = Boolean.TRUE.equals(row.get("independent_chat"));
+                String model = independentChat || wikiModel.isBlank()
+                        ? valueOrDefault(row, "chat_model", "gpt-4o-mini") : wikiModel;
                 return new GroupConfig(
-                        String.valueOf(row.getOrDefault("base_url", envBaseUrl)),
-                        apiKey,
-                        String.valueOf(row.getOrDefault("embedding_model", envModel)),
+                        valueOrDefault(row, "embedding_url", envBaseUrl), apiKey,
+                        valueOrDefault(row, "embedding_model", envModel),
                         row.get("embed_dim") instanceof Number number ? number.intValue() : envDim,
-                        !apiKey.isBlank());
+                        !apiKey.isBlank(), new ChatConfig(valueOrDefault(row, "chat_url", envBaseUrl), chatKey, model));
             }
         } catch (Exception e) {
             log.debug("读取 AI 配置组失败，回退环境变量: {}", e.getMessage());
         }
-        return new GroupConfig(envBaseUrl, envApiKey, envModel, envDim, !envApiKey.isBlank());
+        return new GroupConfig(envBaseUrl, envApiKey, envModel, envDim, !envApiKey.isBlank(),
+                new ChatConfig(envBaseUrl, envApiKey, wikiModel.isBlank() ? "gpt-4o-mini" : wikiModel));
+    }
+
+    private static String valueOrDefault(Map<String, Object> row, String field, String fallback) {
+        String value = (String) row.get(field);
+        return value == null || value.isBlank() ? fallback : value;
     }
 
     public record GroupConfig(String baseUrl, String apiKey, String embeddingModel, int embedDim,
-                              boolean enabled) {
+                              boolean enabled, ChatConfig chat) {
+    }
+
+    public record ChatConfig(String baseUrl, String apiKey, String model) {
+        public boolean enabled() {
+            return !apiKey.isBlank();
+        }
     }
 }
