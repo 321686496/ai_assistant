@@ -13,4 +13,7 @@ public interface InterviewRoundRepository extends JpaRepository<InterviewRound, 
     Optional<InterviewRound> findByIdAndApplicationIdAndDeletedFalse(String id, String applicationId);
 
     List<InterviewRound> findByApplicationIdAndDeletedFalse(String applicationId);
+
+    /** 内部统计：全库未删除轮次数。 */
+    long countByDeletedFalse();
 }

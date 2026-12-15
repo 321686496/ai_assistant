@@ -1,0 +1,165 @@
+package com.aiinterview.v2.career.service;
+
+import com.aiinterview.v2.career.entity.Application;
+import com.aiinterview.v2.career.entity.ApplicationStatus;
+import com.aiinterview.v2.career.entity.Company;
+import com.aiinterview.v2.career.entity.InterviewRound;
+import com.aiinterview.v2.career.entity.Offer;
+import com.aiinterview.v2.career.entity.Position;
+import com.aiinterview.v2.career.entity.Resume;
+import com.aiinterview.v2.career.repository.ApplicationRepository;
+import com.aiinterview.v2.career.repository.CompanyRepository;
+import com.aiinterview.v2.career.repository.InterviewRoundRepository;
+import com.aiinterview.v2.career.repository.OfferRepository;
+import com.aiinterview.v2.career.repository.PositionRepository;
+import com.aiinterview.v2.career.repository.ResumeRepository;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 内部只读查询聚合：全局智能体工具与后台统计的唯一数据出口。
+ * payload 结构与 common-feign 的 CareerInternalClient 记录类字段一一对应（键名即记录组件名），
+ * 归属校验一律复用各 Service 的 requireOwned，越权与不存在统一 404。
+ */
+@Service
+public class CareerQueryService {
+
+    private final PositionService positionService;
+    private final ResumeService resumeService;
+    private final ApplicationService applicationService;
+    private final ApplicationRepository applications;
+    private final CompanyRepository companies;
+    private final PositionRepository positions;
+    private final ResumeRepository resumes;
+    private final InterviewRoundRepository rounds;
+    private final OfferRepository offers;
+    private final ObjectMapper objectMapper;
+
+    public CareerQueryService(PositionService positionService, ResumeService resumeService,
+                              ApplicationService applicationService, ApplicationRepository applications,
+                              CompanyRepository companies, PositionRepository positions,
+                              ResumeRepository resumes, InterviewRoundRepository rounds,
+                              OfferRepository offers, ObjectMapper objectMapper) {
+        this.positionService = positionService;
+        this.resumeService = resumeService;
+        this.applicationService = applicationService;
+        this.applications = applications;
+        this.companies = companies;
+        this.positions = positions;
+        this.resumes = resumes;
+        this.rounds = rounds;
+        this.offers = offers;
+        this.objectMapper = objectMapper;
+    }
+
+    /** 职位详情（含 AI 解析节点与所属公司名），供智能体工具 get_position。 */
+    @Transactional(readOnly = true)
+    public Map<String, Object> position(String userId, String positionId) {
+        Position position = positionService.requireOwned(userId, positionId);
+        // 公司按 userId 二次限定，避免越权带出他人公司名
+        Company company = position.getCompanyId() == null ? null
+                : companies.findByIdAndUserId(position.getCompanyId(), userId).orElse(null);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("id", position.getId());
+        payload.put("userId", position.getUserId());
+        payload.put("companyId", position.getCompanyId());
+        payload.put("companyName", company == null ? null : company.getName());
+        payload.put("title", position.getTitle());
+        payload.put("jdText", position.getJdText());
+        payload.put("analysis", parseOrNull(position.getAnalysisJson()));
+        payload.put("status", position.getStatus().name());
+        return payload;
+    }
+
+    /** 简历档案（含 AI profile 节点），供智能体工具 get_resume_profile。 */
+    @Transactional(readOnly = true)
+    public Map<String, Object> resumeProfile(String userId, String resumeId) {
+        Resume resume = resumeService.requireOwned(userId, resumeId);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("id", resume.getId());
+        payload.put("userId", resume.getUserId());
+        payload.put("version", resume.getVersion());
+        payload.put("filename", resume.getFilename());
+        payload.put("status", resume.getStatus().name());
+        payload.put("profile", parseOrNull(resume.getProfileJson()));
+        return payload;
+    }
+
+    /**
+     * 申请进度聚合：申请 + 所属职位 + 轮次（scheduledAt 升序）+ Offer（receivedAt 倒序），
+     * 供智能体工具 get_application_status 回答"申请进展到哪一步"。
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> applicationStatus(String userId, String applicationId) {
+        Application application = applicationService.requireOwned(userId, applicationId);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("id", application.getId());
+        payload.put("status", application.getStatus().name());
+        payload.put("expectedSalary", application.getExpectedSalary());
+        payload.put("appliedAt", application.getAppliedAt());
+        // 申请创建时已校验职位归属，职位被硬删等异常数据按 404 处理（不返回残缺 payload）
+        payload.put("position", position(userId, application.getPositionId()));
+        payload.put("rounds", rounds.findByApplicationIdAndDeletedFalseOrderByScheduledAtAsc(applicationId)
+                .stream().map(this::roundPayload).toList());
+        payload.put("offers", offers.findByApplicationIdAndDeletedFalseOrderByReceivedAtDesc(applicationId)
+                .stream().map(this::offerPayload).toList());
+        return payload;
+    }
+
+    /** 管道统计：状态分布 + 各实体总量，admin 后台消费（全局口径，不区分用户）。 */
+    @Transactional(readOnly = true)
+    public Map<String, Object> stats() {
+        Map<String, Object> counts = new LinkedHashMap<>();
+        for (ApplicationStatus status : ApplicationStatus.values()) {
+            counts.put(status.name(), applications.countByStatusAndDeletedFalse(status));
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("applicationStatusCounts", counts);
+        payload.put("totalApplications", applications.countByDeletedFalse());
+        payload.put("totalPositions", positions.count());
+        payload.put("totalResumes", resumes.count());
+        payload.put("totalRounds", rounds.countByDeletedFalse());
+        payload.put("totalOffers", offers.countByDeletedFalse());
+        return payload;
+    }
+
+    private Map<String, Object> roundPayload(InterviewRound round) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("id", round.getId());
+        payload.put("roundType", round.getRoundType());
+        payload.put("status", round.getStatus().name());
+        payload.put("scheduledAt", round.getScheduledAt());
+        payload.put("locationOrLink", round.getLocationOrLink());
+        payload.put("briefing", parseOrNull(round.getBriefingJson()));
+        return payload;
+    }
+
+    private Map<String, Object> offerPayload(Offer offer) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("id", offer.getId());
+        payload.put("status", offer.getStatus().name());
+        payload.put("baseSalary", offer.getBaseSalary());
+        payload.put("bonus", offer.getBonus());
+        payload.put("equity", offer.getEquity());
+        payload.put("location", offer.getLocation());
+        payload.put("receivedAt", offer.getReceivedAt());
+        payload.put("deadlineAt", offer.getDeadlineAt());
+        return payload;
+    }
+
+    private JsonNode parseOrNull(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readTree(json);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+}
