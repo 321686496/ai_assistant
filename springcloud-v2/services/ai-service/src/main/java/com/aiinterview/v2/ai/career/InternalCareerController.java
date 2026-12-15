@@ -26,16 +26,18 @@ public class InternalCareerController {
 
     private static final Logger log = LoggerFactory.getLogger(InternalCareerController.class);
 
-    // Task 6 形态：注入 ResumeParseAgent + JdAnalysisAgent + RoundBriefingAgent；Task 7-8 逐个追加依赖，Task 8 达到最终 5 参构造器
+    // Task 7 形态：注入 ResumeParseAgent + JdAnalysisAgent + RoundBriefingAgent + OfferCompareAgent；Task 8 追加最后一个依赖，达到最终 5 参构造器
     private final ResumeParseAgent resumeParseAgent;
     private final JdAnalysisAgent jdAnalysisAgent;
     private final RoundBriefingAgent roundBriefingAgent;
+    private final OfferCompareAgent offerCompareAgent;
 
     public InternalCareerController(ResumeParseAgent resumeParseAgent, JdAnalysisAgent jdAnalysisAgent,
-                                    RoundBriefingAgent roundBriefingAgent) {
+                                    RoundBriefingAgent roundBriefingAgent, OfferCompareAgent offerCompareAgent) {
         this.resumeParseAgent = resumeParseAgent;
         this.jdAnalysisAgent = jdAnalysisAgent;
         this.roundBriefingAgent = roundBriefingAgent;
+        this.offerCompareAgent = offerCompareAgent;
     }
 
     /** 简历解析 → profileJson（Produces §2.1）。 */
@@ -54,6 +56,12 @@ public class InternalCareerController {
     @PostMapping("/round-briefing")
     public ApiResponse<JsonNode> roundBriefing(@RequestBody AiCareerClient.BriefingCommand command) {
         return respond("round-briefing", () -> roundBriefingAgent.roundBriefing(command));
+    }
+
+    /** 多 Offer 对比 → analysisJson（Produces §2.4）。 */
+    @PostMapping("/offer-compare")
+    public ApiResponse<JsonNode> compareOffers(@RequestBody AiCareerClient.OfferCompareCommand command) {
+        return respond("offer-compare", () -> offerCompareAgent.compareOffers(command));
     }
 
     /** 统一降级包装：未预期异常一律转 422 降级信封，内部端点永不 5xx。 */

@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -20,10 +22,11 @@ import static org.mockito.Mockito.when;
  */
 class InternalCareerControllerTest {
 
-    // Task 6 形态：mock ResumeParseAgent + JdAnalysisAgent + RoundBriefingAgent；Task 7-8 逐个追加 mock 与构造参数
+    // Task 7 形态：mock ResumeParseAgent + JdAnalysisAgent + RoundBriefingAgent + OfferCompareAgent；Task 8 追加最后一个依赖
     private ResumeParseAgent resumeParseAgent;
     private JdAnalysisAgent jdAnalysisAgent;
     private RoundBriefingAgent roundBriefingAgent;
+    private OfferCompareAgent offerCompareAgent;
     private InternalCareerController controller;
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -32,7 +35,9 @@ class InternalCareerControllerTest {
         resumeParseAgent = mock(ResumeParseAgent.class);
         jdAnalysisAgent = mock(JdAnalysisAgent.class);
         roundBriefingAgent = mock(RoundBriefingAgent.class);
-        controller = new InternalCareerController(resumeParseAgent, jdAnalysisAgent, roundBriefingAgent);
+        offerCompareAgent = mock(OfferCompareAgent.class);
+        controller = new InternalCareerController(resumeParseAgent, jdAnalysisAgent, roundBriefingAgent,
+                offerCompareAgent);
     }
 
     @Test
@@ -93,6 +98,19 @@ class InternalCareerControllerTest {
 
         ApiResponse<JsonNode> response = controller.roundBriefing(
                 new AiCareerClient.BriefingCommand("u-1", "rd-1", null, null, null, null));
+
+        assertThat(response.success()).isTrue();
+        assertThat(response.data()).isSameAs(payload);
+    }
+
+    @Test
+    void offer对比成功返回ok包裹的产出() {
+        JsonNode payload = mapper.createObjectNode().put("verdict", "倾向 Offer A");
+        when(offerCompareAgent.compareOffers(any())).thenReturn(payload);
+
+        ApiResponse<JsonNode> response = controller.compareOffers(new AiCareerClient.OfferCompareCommand(
+                "u-1", List.of(mapper.createObjectNode().put("id", "of-1"),
+                mapper.createObjectNode().put("id", "of-2")), null));
 
         assertThat(response.success()).isTrue();
         assertThat(response.data()).isSameAs(payload);
