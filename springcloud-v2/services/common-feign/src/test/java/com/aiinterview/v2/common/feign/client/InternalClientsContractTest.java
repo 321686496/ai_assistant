@@ -52,6 +52,15 @@ class InternalClientsContractTest {
     }
 
     @Test
+    void aiQuestionsClient契约() {
+        FeignClient annotation = AiQuestionsClient.class.getAnnotation(FeignClient.class);
+        assertThat(annotation.name()).isEqualTo("ai-service");
+        assertThat(annotation.path()).isEqualTo("/internal/ai/questions");
+        assertThat(methodNames(AiQuestionsClient.class))
+                .containsExactlyInAnyOrder("generateQuestionSet", "feedback");
+    }
+
+    @Test
     void 配额key常量可被客户端注释引用() {
         assertThat(QuotaKeys.ALL).isNotEmpty();
     }
