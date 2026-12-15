@@ -1,0 +1,71 @@
+package com.aiinterview.v2.ai.career;
+
+import com.aiinterview.v2.common.api.ApiResponse;
+import com.aiinterview.v2.common.feign.client.AiCareerClient;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * 内部端点降级语义：成功 ApiResponse.ok(data=产出)；CareerAgentException 原样透传
+ * （由 common-web GlobalExceptionHandler 渲染 422 + failure 信封）；未预期异常兜底转
+ * AI_GENERATION_FAILED——内部端点永不 5xx。
+ */
+class InternalCareerControllerTest {
+
+    // Task 4 形态：仅 mock ResumeParseAgent；Task 5-8 逐个追加 mock 与构造参数
+    private ResumeParseAgent resumeParseAgent;
+    private InternalCareerController controller;
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    @BeforeEach
+    void setUp() {
+        resumeParseAgent = mock(ResumeParseAgent.class);
+        controller = new InternalCareerController(resumeParseAgent);
+    }
+
+    @Test
+    void 简历解析成功返回ok包裹的产出() {
+        JsonNode payload = mapper.createObjectNode().put("summary", "5 年 Java");
+        when(resumeParseAgent.parse(any())).thenReturn(payload);
+
+        ApiResponse<JsonNode> response = controller.parseResume(
+                new AiCareerClient.ResumeParseCommand("u-1", "r-1", "张三的简历"));
+
+        assertThat(response.success()).isTrue();
+        assertThat(response.data()).isSameAs(payload);
+        assertThat(response.error()).isNull();
+    }
+
+    @Test
+    void 降级异常原样透传由GlobalExceptionHandler渲染422() {
+        when(resumeParseAgent.parse(any()))
+                .thenThrow(new CareerAgentException("AI_NOT_CONFIGURED", "未配置模型密钥"));
+
+        assertThatThrownBy(() -> controller.parseResume(
+                new AiCareerClient.ResumeParseCommand("u-1", "r-1", "张三的简历")))
+                .isInstanceOfSatisfying(CareerAgentException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(422);
+                    assertThat(e.getCode()).isEqualTo("AI_NOT_CONFIGURED");
+                });
+    }
+
+    @Test
+    void 未预期异常统一转为AI_GENERATION_FAILED() {
+        when(resumeParseAgent.parse(any())).thenThrow(new IllegalStateException("boom"));
+
+        assertThatThrownBy(() -> controller.parseResume(
+                new AiCareerClient.ResumeParseCommand("u-1", "r-1", "张三的简历")))
+                .isInstanceOfSatisfying(CareerAgentException.class, e -> {
+                    assertThat(e.getStatus()).isEqualTo(422);
+                    assertThat(e.getCode()).isEqualTo("AI_GENERATION_FAILED");
+                });
+    }
+}
