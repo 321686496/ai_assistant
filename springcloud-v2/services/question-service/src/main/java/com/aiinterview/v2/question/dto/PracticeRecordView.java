@@ -78,7 +78,8 @@ public record PracticeRecordView(String id, String sessionId, String questionId,
         return value.isTextual() && !value.asText().isBlank() ? value.asText() : fallback;
     }
 
-    static List<String> stringList(JsonNode array) {
+    /** 宽容提取 JSON 数组中的非空字符串（服务层组装 AI 题标签复用）。 */
+    public static List<String> stringList(JsonNode array) {
         List<String> result = new ArrayList<>();
         if (array.isArray()) {
             array.forEach(item -> {
