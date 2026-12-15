@@ -26,13 +26,16 @@ public class InternalCareerController {
 
     private static final Logger log = LoggerFactory.getLogger(InternalCareerController.class);
 
-    // Task 5 形态：注入 ResumeParseAgent + JdAnalysisAgent；Task 6-8 逐个追加依赖，Task 8 达到最终 5 参构造器
+    // Task 6 形态：注入 ResumeParseAgent + JdAnalysisAgent + RoundBriefingAgent；Task 7-8 逐个追加依赖，Task 8 达到最终 5 参构造器
     private final ResumeParseAgent resumeParseAgent;
     private final JdAnalysisAgent jdAnalysisAgent;
+    private final RoundBriefingAgent roundBriefingAgent;
 
-    public InternalCareerController(ResumeParseAgent resumeParseAgent, JdAnalysisAgent jdAnalysisAgent) {
+    public InternalCareerController(ResumeParseAgent resumeParseAgent, JdAnalysisAgent jdAnalysisAgent,
+                                    RoundBriefingAgent roundBriefingAgent) {
         this.resumeParseAgent = resumeParseAgent;
         this.jdAnalysisAgent = jdAnalysisAgent;
+        this.roundBriefingAgent = roundBriefingAgent;
     }
 
     /** 简历解析 → profileJson（Produces §2.1）。 */
@@ -45,6 +48,12 @@ public class InternalCareerController {
     @PostMapping("/jd-analysis")
     public ApiResponse<JsonNode> analyzeJd(@RequestBody AiCareerClient.JdAnalysisCommand command) {
         return respond("jd-analysis", () -> jdAnalysisAgent.analyze(command));
+    }
+
+    /** 轮次前情提纲 → briefingJson（Produces §2.3）。 */
+    @PostMapping("/round-briefing")
+    public ApiResponse<JsonNode> roundBriefing(@RequestBody AiCareerClient.BriefingCommand command) {
+        return respond("round-briefing", () -> roundBriefingAgent.roundBriefing(command));
     }
 
     /** 统一降级包装：未预期异常一律转 422 降级信封，内部端点永不 5xx。 */

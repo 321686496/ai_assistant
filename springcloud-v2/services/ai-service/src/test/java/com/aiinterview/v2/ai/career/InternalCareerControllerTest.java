@@ -20,9 +20,10 @@ import static org.mockito.Mockito.when;
  */
 class InternalCareerControllerTest {
 
-    // Task 5 形态：mock ResumeParseAgent + JdAnalysisAgent；Task 6-8 逐个追加 mock 与构造参数
+    // Task 6 形态：mock ResumeParseAgent + JdAnalysisAgent + RoundBriefingAgent；Task 7-8 逐个追加 mock 与构造参数
     private ResumeParseAgent resumeParseAgent;
     private JdAnalysisAgent jdAnalysisAgent;
+    private RoundBriefingAgent roundBriefingAgent;
     private InternalCareerController controller;
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -30,7 +31,8 @@ class InternalCareerControllerTest {
     void setUp() {
         resumeParseAgent = mock(ResumeParseAgent.class);
         jdAnalysisAgent = mock(JdAnalysisAgent.class);
-        controller = new InternalCareerController(resumeParseAgent, jdAnalysisAgent);
+        roundBriefingAgent = mock(RoundBriefingAgent.class);
+        controller = new InternalCareerController(resumeParseAgent, jdAnalysisAgent, roundBriefingAgent);
     }
 
     @Test
@@ -78,6 +80,19 @@ class InternalCareerControllerTest {
 
         ApiResponse<JsonNode> response = controller.analyzeJd(
                 new AiCareerClient.JdAnalysisCommand("u-1", "p-1", "负责订单系统研发", null));
+
+        assertThat(response.success()).isTrue();
+        assertThat(response.data()).isSameAs(payload);
+    }
+
+    @Test
+    void 轮次提纲成功返回ok包裹的产出() {
+        JsonNode payload = mapper.createObjectNode().putArray("predictedQuestions").addObject()
+                .put("question", "讲讲 Kafka 消息丢失场景");
+        when(roundBriefingAgent.roundBriefing(any())).thenReturn(payload);
+
+        ApiResponse<JsonNode> response = controller.roundBriefing(
+                new AiCareerClient.BriefingCommand("u-1", "rd-1", null, null, null, null));
 
         assertThat(response.success()).isTrue();
         assertThat(response.data()).isSameAs(payload);
