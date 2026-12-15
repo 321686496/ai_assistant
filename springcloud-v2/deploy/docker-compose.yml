@@ -82,6 +82,8 @@ services:
         condition: service_started
       career-service:
         condition: service_started
+      question-service:
+        condition: service_started
 
   auth-service:
     restart: unless-stopped
@@ -188,6 +190,18 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-change-me-minio}
       MINIO_BUCKET: ${MINIO_BUCKET:-career}
+
+  # question-service 使用独立的 PostgreSQL questions schema（由 Flyway 自动创建），无对象存储依赖。
+  question-service:
+    restart: unless-stopped
+    image: ${V2_IMAGE_PREFIX:-ai-interview-v2}/question-service:${V2_IMAGE_TAG:-local}
+    build:
+      <<: *java-build
+      args:
+        SERVICE_DIR: question-service
+    environment:
+      <<: *service-env
+      SERVER_PORT: 8090
 
   web:
     restart: unless-stopped
