@@ -1,0 +1,100 @@
+package com.aiinterview.v2.question.service;
+
+import com.aiinterview.v2.common.error.BusinessException;
+import com.aiinterview.v2.question.dto.QuestionCommand;
+import com.aiinterview.v2.question.dto.QuestionView;
+import com.aiinterview.v2.question.entity.Difficulty;
+import com.aiinterview.v2.question.entity.Question;
+import com.aiinterview.v2.question.entity.QuestionStatus;
+import com.aiinterview.v2.question.entity.QuestionType;
+import com.aiinterview.v2.question.repository.QuestionRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class QuestionAdminServiceTest {
+
+    private QuestionRepository questionRepository;
+    private QuestionAdminService service;
+
+    @BeforeEach
+    void setUp() {
+        questionRepository = mock(QuestionRepository.class);
+        // JpaRepository.save 在 mock 中默认返回 null，回填入参以模拟持久化后的实体
+        when(questionRepository.save(any(Question.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        service = new QuestionAdminService(questionRepository);
+    }
+
+    @Test
+    void 创建题目并按命令解析类型难度与状态() {
+        QuestionCommand command = new QuestionCommand("什么是 B+ 树", "描述索引结构", "coding",
+                "后端开发", "hard", List.of("MySQL", "索引"), "B+ 树要点", "published");
+
+        service.create("admin-1", command);
+
+        ArgumentCaptor<Question> captor = ArgumentCaptor.forClass(Question.class);
+        verify(questionRepository).save(captor.capture());
+        Question saved = captor.getValue();
+        assertThat(saved.getType()).isEqualTo(QuestionType.CODING);
+        assertThat(saved.getDifficulty()).isEqualTo(Difficulty.HARD);
+        assertThat(saved.getStatus()).isEqualTo(QuestionStatus.PUBLISHED);
+        assertThat(saved.getPublishedAt()).isNotNull();
+        assertThat(saved.getCategory()).isEqualTo("后端开发");
+        assertThat(saved.tagList()).containsExactly("MySQL", "索引");
+    }
+
+    @Test
+    void 非法状态值返回400() {
+        QuestionCommand command = new QuestionCommand("t", null, null, null, null, null, null, "FROZEN");
+        assertThatThrownBy(() -> service.create("admin-1", command))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo("INVALID_STATUS"));
+    }
+
+    @Test
+    void 发布不存在的题目返回404() {
+        when(questionRepository.findById("q-x")).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.publish("q-x"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo("QUESTION_NOT_FOUND"));
+    }
+
+    @Test
+    void 更新仅覆盖非空字段() {
+        Question question = Question.create("q-1", "admin-1", "旧标题", "旧内容",
+                QuestionType.CONCEPT, "通用", Difficulty.EASY, List.of("旧标签"), "旧答案", QuestionStatus.DRAFT);
+        when(questionRepository.findById("q-1")).thenReturn(Optional.of(question));
+
+        service.update("q-1", new QuestionCommand("新标题", null, "SYSTEM_DESIGN", null,
+                "MEDIUM", List.of("新标签"), null, null));
+
+        assertThat(question.getTitle()).isEqualTo("新标题");
+        assertThat(question.getType()).isEqualTo(QuestionType.SYSTEM_DESIGN);
+        assertThat(question.getDifficulty()).isEqualTo(Difficulty.MEDIUM);
+        assertThat(question.tagList()).containsExactly("新标签");
+        assertThat(question.getContent()).isEqualTo("旧内容");
+        assertThat(question.getReferenceAnswer()).isEqualTo("旧答案");
+        assertThat(question.getStatus()).isEqualTo(QuestionStatus.DRAFT);
+    }
+
+    @Test
+    void view组装未授权时参考答案为空() {
+        Question question = Question.create("q-1", "admin-1", "t", "c",
+                QuestionType.CONCEPT, "通用", Difficulty.MEDIUM, List.of("tag"), "参考答案", QuestionStatus.PUBLISHED);
+        QuestionView view = QuestionView.from(question, false);
+        assertThat(view.referenceAnswer()).isNull();
+        assertThat(QuestionView.from(question, true).referenceAnswer()).isEqualTo("参考答案");
+        assertThat(view.type()).isEqualTo("CONCEPT");
+        assertThat(view.tags()).containsExactly("tag");
+    }
+}
