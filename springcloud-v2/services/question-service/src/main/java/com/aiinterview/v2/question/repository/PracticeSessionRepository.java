@@ -1,0 +1,20 @@
+package com.aiinterview.v2.question.repository;
+
+import com.aiinterview.v2.question.entity.PracticeSession;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.util.List;
+import java.util.Optional;
+
+public interface PracticeSessionRepository extends JpaRepository<PracticeSession, String> {
+
+    /** 归属校验唯一入口：查不到或不是本人一律 404。 */
+    Optional<PracticeSession> findByIdAndUserId(String id, String userId);
+
+    Page<PracticeSession> findByUserId(String userId, Pageable pageable);
+
+    /** 复盘统计全量拉取（个人数据量可控）。 */
+    List<PracticeSession> findByUserIdOrderByCreatedAtDesc(String userId);
+}

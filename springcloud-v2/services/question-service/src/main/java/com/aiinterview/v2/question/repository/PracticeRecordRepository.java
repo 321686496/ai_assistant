@@ -1,0 +1,31 @@
+package com.aiinterview.v2.question.repository;
+
+import com.aiinterview.v2.question.entity.PracticeRecord;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+
+public interface PracticeRecordRepository extends JpaRepository<PracticeRecord, String> {
+
+    List<PracticeRecord> findBySessionIdOrderByAnsweredAtAsc(String sessionId);
+
+    List<PracticeRecord> findBySessionIdInOrderByAnsweredAtDesc(Collection<String> sessionIds);
+
+    /** 归属校验唯一入口：record 必须属于指定会话。 */
+    Optional<PracticeRecord> findByIdAndSessionId(String id, String sessionId);
+
+    /** 全局热门兜底：按题统计真实作答次数（空作答不计）。row[0]=questionId, row[1]=count。 */
+    @Query("select r.questionId, count(r) from PracticeRecord r "
+            + "where r.questionId is not null and r.userAnswer <> '' group by r.questionId")
+    List<Object[]> countAnsweredByQuestionId();
+
+    /** 复盘统计：该用户全部 record（经会话子查询关联），review 的 categoryAccuracy/sourceBreakdown/weakTags 数据源。 */
+    @Query("select r from PracticeRecord r where r.sessionId in "
+            + "(select s.id from PracticeSession s where s.userId = :userId) "
+            + "order by r.answeredAt desc")
+    List<PracticeRecord> findAllByUserId(@Param("userId") String userId);
+}

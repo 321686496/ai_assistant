@@ -19,6 +19,7 @@
     <module>payment-service</module>
     <module>admin-service</module>
     <module>career-service</module>
+    <module>question-service</module>
   </modules>
   <properties>
     <java.version>21</java.version>
