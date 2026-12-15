@@ -3,9 +3,8 @@ package com.aiinterview.v2.common.quota;
 import java.util.Set;
 
 /**
- * AI 动作配额项 key（跨服务合同）：career-service 等服务经 user-service 幂等扣减时携带。
- * 语义为"每次 AI 动作扣 1 次 credit"，key 仅用于流水记录与后台统计，不设独立余额池。
- * 计划③的 AI 生题 key（aiQuestionGen）由 question-service 计划追加。
+ * AI 动作配额项 key（跨服务合同）：career-service / question-service 等服务经 user-service
+ * 幂等扣减时携带。语义为"每次 AI 动作扣 1 次 credit"，key 仅用于流水记录与后台统计，不设独立余额池。
  */
 public final class QuotaKeys {
 
@@ -15,9 +14,11 @@ public final class QuotaKeys {
     public static final String OFFER_COMPARE = "offerCompare";
     /** Offer 接受后自动生成入职计划。 */
     public static final String ONBOARDING_PLAN = "onboardingPlan";
+    /** AI 生题（question-service POST /questions/ai-generate）。 */
+    public static final String AI_QUESTION_GEN = "aiQuestionGen";
 
-    /** 全部合法 key；服务端据此校验未知 key。 */
-    public static final Set<String> ALL = Set.of(RESUME_PARSE, OFFER_COMPARE, ONBOARDING_PLAN);
+    /** 全部合法 key；服务端据此校验未知 key（新增 key 只需在此追加一行）。 */
+    public static final Set<String> ALL = Set.of(RESUME_PARSE, OFFER_COMPARE, ONBOARDING_PLAN, AI_QUESTION_GEN);
 
     private QuotaKeys() {
     }
