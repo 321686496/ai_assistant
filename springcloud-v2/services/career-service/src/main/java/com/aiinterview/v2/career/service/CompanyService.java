@@ -6,6 +6,9 @@ import com.aiinterview.v2.career.entity.Company;
 import com.aiinterview.v2.career.repository.ApplicationRepository;
 import com.aiinterview.v2.career.repository.CompanyRepository;
 import com.aiinterview.v2.common.error.BusinessException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -48,6 +51,21 @@ public class CompanyService {
             throw BusinessException.conflict("COMPANY_IN_USE", "公司存在关联的申请，无法删除");
         }
         companies.delete(company);
+    }
+
+    /** Task 11 briefing 的公司上下文（只取喂给 AI 的必要字段，可空）。 */
+    @Transactional(readOnly = true)
+    public JsonNode infoNode(String userId, String companyId) {
+        if (companyId == null || companyId.isBlank()) {
+            return null;
+        }
+        Company company = requireOwned(userId, companyId);
+        ObjectNode node = JsonNodeFactory.instance.objectNode();
+        node.put("name", company.getName());
+        node.put("industry", company.getIndustry());
+        node.put("size", company.getSize());
+        node.put("website", company.getWebsite());
+        return node;
     }
 
     @Transactional(readOnly = true)

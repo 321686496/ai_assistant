@@ -87,6 +87,15 @@ public class PositionService {
         }
     }
 
+    /** Task 11/13 的 AI 输入与 Task 14 内部接口复用：取出 JD 分析节点（未解析时为 null）。 */
+    @Transactional(readOnly = true)
+    public JsonNode analysisNode(String userId, String positionId) {
+        if (positionId == null || positionId.isBlank()) {
+            return null;
+        }
+        return parseOrNull(requireOwned(userId, positionId).getAnalysisJson());
+    }
+
     @Transactional(readOnly = true)
     public Position requireOwned(String userId, String positionId) {
         return positions.findByIdAndUserId(positionId, userId)
