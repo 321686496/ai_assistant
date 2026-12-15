@@ -21,6 +21,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -229,6 +230,42 @@ public class KnowledgeService {
         document.indexed(document.getChunkCount());
         documents.save(document);
         scheduleIndex(document);
+    }
+
+    /**
+     * 内部文本抽取（career-service 简历解析复用）：与上传解析同源，但不落库、不索引。
+     */
+    public ExtractView extractInternal(String filename, String contentBase64) {
+        if (filename == null || filename.isBlank()) {
+            throw BusinessException.badRequest("EMPTY_FILENAME", "文件名不能为空");
+        }
+        if (contentBase64 == null || contentBase64.isBlank()) {
+            throw BusinessException.badRequest("EMPTY_CONTENT", "文件内容不能为空");
+        }
+        byte[] bytes;
+        try {
+            bytes = Base64.getDecoder().decode(contentBase64);
+        } catch (IllegalArgumentException e) {
+            throw BusinessException.badRequest("INVALID_BASE64", "文件内容不是合法的 base64");
+        }
+        String type = DocumentParser.fileType(filename);
+        if (!DocumentParser.supported(type)) {
+            throw BusinessException.badRequest("UNSUPPORTED_TYPE", "仅支持 txt、md、pdf、docx 文件");
+        }
+        String text;
+        try {
+            text = parser.extract(filename, bytes);
+        } catch (Exception e) {
+            log.warn("内部文本抽取失败 filename={}: {}", filename, e.getMessage());
+            throw BusinessException.badRequest("PARSE_FAILED", "文档解析失败，请确认文件格式完整");
+        }
+        if (text == null || text.isBlank()) {
+            throw BusinessException.badRequest("EMPTY_CONTENT", "文档没有可解析的文本内容");
+        }
+        return new ExtractView(type, text);
+    }
+
+    public record ExtractView(String fileType, String text) {
     }
 
     /**

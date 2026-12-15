@@ -38,6 +38,17 @@ public class InternalKnowledgeController {
         return ApiResponse.ok(knowledgeService.stats());
     }
 
+    /**
+     * 文本抽取内部接口：career-service 简历解析复用（文件字节以 base64 传输）。
+     */
+    @PostMapping("/extract")
+    public ApiResponse<KnowledgeService.ExtractView> extract(@RequestBody ExtractCommand command) {
+        return ApiResponse.ok(knowledgeService.extractInternal(command.filename(), command.contentBase64()));
+    }
+
+    public record ExtractCommand(String filename, String contentBase64) {
+    }
+
     public record SearchCommand(String userId, String query, @JsonAlias("top_k") Integer topK) {
     }
 }
