@@ -1,7 +1,10 @@
 package com.aiinterview.v2.user.service;
 
 import com.aiinterview.v2.common.error.BusinessException;
+import com.aiinterview.v2.common.quota.QuotaKeys;
 import com.aiinterview.v2.user.dto.AdminUpdateRequest;
+import com.aiinterview.v2.user.dto.AiDebitRequest;
+import com.aiinterview.v2.user.dto.AiQuotaView;
 import com.aiinterview.v2.user.dto.DebitRequest;
 import com.aiinterview.v2.user.dto.GrantRequest;
 import com.aiinterview.v2.user.dto.PageView;
@@ -23,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -36,6 +40,9 @@ public class QuotaService {
 
     public static final int FREE_MINUTES = 30;
     public static final int FREE_CREDITS = 3;
+
+    /** 每次 AI 动作固定扣减的 credit 数。 */
+    public static final int AI_ACTION_CREDIT = 1;
 
     private final UserProfileRepository profiles;
     private final QuotaOperationRepository operations;
@@ -114,6 +121,46 @@ public class QuotaService {
         usageLogs.save(new UsageLog(userId, "REFUND", request.minutes(), request.credits(),
                 profile.getQuotaMinutes(), profile.getReportCredits(), request.operationId(), request.note()));
         return QuotaView.of(operation);
+    }
+
+    /**
+     * AI 动作幂等扣减：固定扣 1 credit，流水 kind=AI_DEBIT、refId=quotaKey 供后台统计。
+     */
+    @Transactional
+    public AiQuotaView aiDebit(String userId, AiDebitRequest request) {
+        if (!QuotaKeys.ALL.contains(request.quotaKey())) {
+            throw BusinessException.badRequest("UNKNOWN_QUOTA_KEY", "未知的配额项：" + request.quotaKey());
+        }
+        UserProfile profile = lockOrCreate(userId);
+        Optional<QuotaOperation> previous = operations.findById(request.operationId());
+        if (previous.isPresent()) {
+            return AiQuotaView.of(previous.get(), request.quotaKey());
+        }
+        if (!profile.isActive()) {
+            throw BusinessException.forbidden("账号已被停用");
+        }
+        if (profile.getReportCredits() < AI_ACTION_CREDIT) {
+            throw BusinessException.paymentRequired("INSUFFICIENT_QUOTA", "可用额度不足");
+        }
+        profile.applyDebit(0, AI_ACTION_CREDIT);
+        QuotaOperation operation = new QuotaOperation(request.operationId(), userId, "AI_DEBIT",
+                0, AI_ACTION_CREDIT, profile.getQuotaMinutes(), profile.getReportCredits());
+        operations.save(operation);
+        usageLogs.save(new UsageLog(userId, "AI_DEBIT", 0, AI_ACTION_CREDIT,
+                profile.getQuotaMinutes(), profile.getReportCredits(), request.quotaKey(), request.note()));
+        return AiQuotaView.of(operation, request.quotaKey());
+    }
+
+    /**
+     * AI 动作调用量统计：按 quotaKey 聚合（后台管道统计消费）。
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Long> aiUsageStats() {
+        Map<String, Long> result = new LinkedHashMap<>();
+        for (Object[] row : usageLogs.countGroupedByRefId("AI_DEBIT")) {
+            result.put((String) row[0], ((Number) row[1]).longValue());
+        }
+        return result;
     }
 
     @Transactional

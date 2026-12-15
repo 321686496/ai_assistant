@@ -2,6 +2,8 @@ package com.aiinterview.v2.user.controller;
 
 import com.aiinterview.v2.common.api.ApiResponse;
 import com.aiinterview.v2.user.dto.AdminUpdateRequest;
+import com.aiinterview.v2.user.dto.AiDebitRequest;
+import com.aiinterview.v2.user.dto.AiQuotaView;
 import com.aiinterview.v2.user.dto.GrantRequest;
 import com.aiinterview.v2.user.dto.PageView;
 import com.aiinterview.v2.user.dto.ProfileSyncRequest;
@@ -88,6 +90,22 @@ public class InternalUserController {
     @PostMapping("/{id}/quota/refund")
     public ApiResponse<QuotaView> refund(@PathVariable String id, @Valid @RequestBody DebitRequest request) {
         return ApiResponse.ok(quotaService.refund(id, request));
+    }
+
+    /**
+     * AI 动作幂等扣减：quotaKey 见 QuotaKeys，每次扣 1 credit。
+     */
+    @PostMapping("/{id}/quota/ai-debit")
+    public ApiResponse<AiQuotaView> aiDebit(@PathVariable String id, @Valid @RequestBody AiDebitRequest request) {
+        return ApiResponse.ok(quotaService.aiDebit(id, request));
+    }
+
+    /**
+     * AI 动作调用量统计（按 quotaKey 聚合），后台管道统计消费。
+     */
+    @GetMapping("/ai-usage-stats")
+    public ApiResponse<Map<String, Long>> aiUsageStats() {
+        return ApiResponse.ok(quotaService.aiUsageStats());
     }
 
     @GetMapping("/{id}/usage-logs")
