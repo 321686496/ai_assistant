@@ -10,6 +10,8 @@ public final class ApiPaths {
     public static final String REPORTS = API_V2 + "/reports";
     public static final String PAYMENTS = API_V2 + "/payments";
     public static final String ADMIN = API_V2 + "/admin";
+    public static final String CAREER = API_V2 + "/career";
+    public static final String QUESTIONS = API_V2 + "/questions";
 
     private ApiPaths() {
     }
