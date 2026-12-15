@@ -1,5 +1,6 @@
 package com.aiinterview.v2.admin;
 
+import com.aiinterview.v2.admin.client.CareerAdminClient;
 import com.aiinterview.v2.admin.client.InterviewAdminClient;
 import com.aiinterview.v2.admin.client.PaymentAdminClient;
 import com.aiinterview.v2.admin.client.ReportAdminClient;
@@ -50,23 +51,39 @@ public class AdminController {
     private final PaymentAdminClient paymentAdminClient;
     private final AdminOverviewService overviewService;
     private final SystemConfigService configService;
+    private final CareerAdminClient careerAdminClient;
 
     public AdminController(UserAdminClient userAdminClient, InterviewAdminClient interviewAdminClient,
                            ReportAdminClient reportAdminClient,
                            PaymentAdminClient paymentAdminClient,
-                           AdminOverviewService overviewService, SystemConfigService configService) {
+                           AdminOverviewService overviewService, SystemConfigService configService,
+                           CareerAdminClient careerAdminClient) {
         this.userAdminClient = userAdminClient;
         this.interviewAdminClient = interviewAdminClient;
         this.reportAdminClient = reportAdminClient;
         this.paymentAdminClient = paymentAdminClient;
         this.overviewService = overviewService;
         this.configService = configService;
+        this.careerAdminClient = careerAdminClient;
     }
 
     @GetMapping("/overview")
     public ApiResponse<OverviewView> overview() {
         UserContext.requireAdmin();
         return ApiResponse.ok(overviewService.overview());
+    }
+
+    /**
+     * 管道只读统计（申请状态分布等）；career-service 不可用时降级为 available=false。
+     */
+    @GetMapping("/career/stats")
+    public ApiResponse<Map<String, Object>> careerStats() {
+        UserContext.requireAdmin();
+        try {
+            return ApiResponse.ok(careerAdminClient.stats().data());
+        } catch (Exception e) {
+            return ApiResponse.ok(Map.of("available", false));
+        }
     }
 
     @GetMapping("/users")

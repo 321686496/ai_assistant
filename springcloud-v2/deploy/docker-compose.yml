@@ -80,6 +80,8 @@ services:
         condition: service_started
       admin-service:
         condition: service_started
+      career-service:
+        condition: service_started
 
   auth-service:
     restart: unless-stopped
@@ -170,6 +172,22 @@ services:
     environment:
       <<: *service-env
       SERVER_PORT: 8088
+
+  # career-service 使用独立的 PostgreSQL career schema（由 Flyway 自动创建），简历文件存 MinIO。
+  career-service:
+    restart: unless-stopped
+    image: ${V2_IMAGE_PREFIX:-ai-interview-v2}/career-service:${V2_IMAGE_TAG:-local}
+    build:
+      <<: *java-build
+      args:
+        SERVICE_DIR: career-service
+    environment:
+      <<: *service-env
+      SERVER_PORT: 8089
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-change-me-minio}
+      MINIO_BUCKET: ${MINIO_BUCKET:-career}
 
   web:
     restart: unless-stopped

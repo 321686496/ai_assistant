@@ -1,5 +1,6 @@
 package com.aiinterview.v2.admin.service;
 
+import com.aiinterview.v2.admin.client.CareerAdminClient;
 import com.aiinterview.v2.admin.client.InterviewAdminClient;
 import com.aiinterview.v2.admin.client.PaymentAdminClient;
 import com.aiinterview.v2.admin.client.UserAdminClient;
@@ -25,8 +26,9 @@ class AdminOverviewServiceTest {
     private final UserAdminClient userAdminClient = mock(UserAdminClient.class);
     private final InterviewAdminClient interviewAdminClient = mock(InterviewAdminClient.class);
     private final PaymentAdminClient paymentAdminClient = mock(PaymentAdminClient.class);
+    private final CareerAdminClient careerAdminClient = mock(CareerAdminClient.class);
     private final AdminOverviewService service =
-            new AdminOverviewService(userAdminClient, interviewAdminClient, paymentAdminClient);
+            new AdminOverviewService(userAdminClient, interviewAdminClient, paymentAdminClient, careerAdminClient);
 
     @Test
     void downstreamFailureDegradesToZeroAndMarksDown() {
@@ -34,6 +36,7 @@ class AdminOverviewServiceTest {
         when(interviewAdminClient.stats()).thenThrow(new RuntimeException("interview-service down"));
         when(interviewAdminClient.scenarios()).thenThrow(new RuntimeException("interview-service down"));
         when(paymentAdminClient.stats()).thenThrow(new RuntimeException("payment-service down"));
+        when(careerAdminClient.stats()).thenThrow(new RuntimeException("career-service down"));
 
         OverviewView view = service.overview();
 
@@ -46,6 +49,7 @@ class AdminOverviewServiceTest {
         assertEquals("DOWN", view.services().get("interview"));
         assertEquals("DOWN", view.services().get("scenario"));
         assertEquals("DOWN", view.services().get("payment"));
+        assertEquals("DOWN", view.services().get("career"));
         assertEquals(0, view.orderCount());
         assertEquals("AVAILABLE", view.serviceStatus());
         assertNotNull(view.checkedAt());
@@ -59,6 +63,7 @@ class AdminOverviewServiceTest {
         when(interviewAdminClient.scenarios()).thenReturn(ApiResponse.<List<ScenarioView>>ok(List.of()));
         when(paymentAdminClient.stats()).thenReturn(ApiResponse.<Map<String, Object>>ok(
                 Map.of("paidOrders", 4, "revenueCents", 15600)));
+        when(careerAdminClient.stats()).thenReturn(ApiResponse.<Map<String, Object>>ok(Map.of("totalApplications", 5)));
 
         OverviewView view = service.overview();
 
@@ -73,5 +78,6 @@ class AdminOverviewServiceTest {
         assertEquals("UP", view.services().get("interview"));
         assertEquals("UP", view.services().get("scenario"));
         assertEquals("UP", view.services().get("payment"));
+        assertEquals("UP", view.services().get("career"));
     }
 }

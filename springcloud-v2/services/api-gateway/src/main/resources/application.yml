@@ -59,6 +59,10 @@ spring:
           uri: lb://admin-service
           predicates:
             - Path=/api/v2/admin/**
+        - id: career-service
+          uri: lb://career-service
+          predicates:
+            - Path=/api/v2/career/**
         - id: interview-websocket
           uri: lb:ws://interview-service
           predicates:

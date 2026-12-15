@@ -1,5 +1,6 @@
 package com.aiinterview.v2.admin.service;
 
+import com.aiinterview.v2.admin.client.CareerAdminClient;
 import com.aiinterview.v2.admin.client.InterviewAdminClient;
 import com.aiinterview.v2.admin.client.PaymentAdminClient;
 import com.aiinterview.v2.admin.client.UserAdminClient;
@@ -26,12 +27,14 @@ public class AdminOverviewService {
     private final UserAdminClient userAdminClient;
     private final InterviewAdminClient interviewAdminClient;
     private final PaymentAdminClient paymentAdminClient;
+    private final CareerAdminClient careerAdminClient;
 
     public AdminOverviewService(UserAdminClient userAdminClient, InterviewAdminClient interviewAdminClient,
-                                PaymentAdminClient paymentAdminClient) {
+                                PaymentAdminClient paymentAdminClient, CareerAdminClient careerAdminClient) {
         this.userAdminClient = userAdminClient;
         this.interviewAdminClient = interviewAdminClient;
         this.paymentAdminClient = paymentAdminClient;
+        this.careerAdminClient = careerAdminClient;
     }
 
     public OverviewView overview() {
@@ -83,6 +86,14 @@ public class AdminOverviewService {
 
         // 报表统计接口暂未提供，对应数值保持 0 并标记 DOWN。
         services.put("report", DOWN);
+
+        // 管道统计不参与概览数值，仅用于标记 career-service 可用性。
+        try {
+            data(careerAdminClient.stats());
+            services.put("career", UP);
+        } catch (Exception e) {
+            services.put("career", DOWN);
+        }
 
         return new OverviewView(userCount, activeUsers, interviewCount, finishedInterviews,
                 0, orderCount, revenueCents, scenarioCount, "AVAILABLE", Instant.now(), services);
