@@ -26,18 +26,21 @@ public class InternalCareerController {
 
     private static final Logger log = LoggerFactory.getLogger(InternalCareerController.class);
 
-    // Task 7 形态：注入 ResumeParseAgent + JdAnalysisAgent + RoundBriefingAgent + OfferCompareAgent；Task 8 追加最后一个依赖，达到最终 5 参构造器
+    // Task 8 最终形态：注入 5 个 Agent（ResumeParse + JdAnalysis + RoundBriefing + OfferCompare + OnboardingPlan）
     private final ResumeParseAgent resumeParseAgent;
     private final JdAnalysisAgent jdAnalysisAgent;
     private final RoundBriefingAgent roundBriefingAgent;
     private final OfferCompareAgent offerCompareAgent;
+    private final OnboardingPlanAgent onboardingPlanAgent;
 
     public InternalCareerController(ResumeParseAgent resumeParseAgent, JdAnalysisAgent jdAnalysisAgent,
-                                    RoundBriefingAgent roundBriefingAgent, OfferCompareAgent offerCompareAgent) {
+                                    RoundBriefingAgent roundBriefingAgent, OfferCompareAgent offerCompareAgent,
+                                    OnboardingPlanAgent onboardingPlanAgent) {
         this.resumeParseAgent = resumeParseAgent;
         this.jdAnalysisAgent = jdAnalysisAgent;
         this.roundBriefingAgent = roundBriefingAgent;
         this.offerCompareAgent = offerCompareAgent;
+        this.onboardingPlanAgent = onboardingPlanAgent;
     }
 
     /** 简历解析 → profileJson（Produces §2.1）。 */
@@ -62,6 +65,12 @@ public class InternalCareerController {
     @PostMapping("/offer-compare")
     public ApiResponse<JsonNode> compareOffers(@RequestBody AiCareerClient.OfferCompareCommand command) {
         return respond("offer-compare", () -> offerCompareAgent.compareOffers(command));
+    }
+
+    /** 入职计划 → data：{"checklist":[...],"goals":{...}}（Produces §2.5）。 */
+    @PostMapping("/onboarding-plan")
+    public ApiResponse<JsonNode> onboardingPlan(@RequestBody AiCareerClient.OnboardingPlanCommand command) {
+        return respond("onboarding-plan", () -> onboardingPlanAgent.onboardingPlan(command));
     }
 
     /** 统一降级包装：未预期异常一律转 422 降级信封，内部端点永不 5xx。 */

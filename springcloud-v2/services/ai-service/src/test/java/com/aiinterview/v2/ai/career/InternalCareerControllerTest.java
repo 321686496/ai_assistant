@@ -22,11 +22,12 @@ import static org.mockito.Mockito.when;
  */
 class InternalCareerControllerTest {
 
-    // Task 7 形态：mock ResumeParseAgent + JdAnalysisAgent + RoundBriefingAgent + OfferCompareAgent；Task 8 追加最后一个依赖
+    // Task 8 最终形态：mock 5 个 Agent，与 InternalCareerController 的 5 参构造器一一对应
     private ResumeParseAgent resumeParseAgent;
     private JdAnalysisAgent jdAnalysisAgent;
     private RoundBriefingAgent roundBriefingAgent;
     private OfferCompareAgent offerCompareAgent;
+    private OnboardingPlanAgent onboardingPlanAgent;
     private InternalCareerController controller;
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -36,8 +37,9 @@ class InternalCareerControllerTest {
         jdAnalysisAgent = mock(JdAnalysisAgent.class);
         roundBriefingAgent = mock(RoundBriefingAgent.class);
         offerCompareAgent = mock(OfferCompareAgent.class);
+        onboardingPlanAgent = mock(OnboardingPlanAgent.class);
         controller = new InternalCareerController(resumeParseAgent, jdAnalysisAgent, roundBriefingAgent,
-                offerCompareAgent);
+                offerCompareAgent, onboardingPlanAgent);
     }
 
     @Test
@@ -111,6 +113,19 @@ class InternalCareerControllerTest {
         ApiResponse<JsonNode> response = controller.compareOffers(new AiCareerClient.OfferCompareCommand(
                 "u-1", List.of(mapper.createObjectNode().put("id", "of-1"),
                 mapper.createObjectNode().put("id", "of-2")), null));
+
+        assertThat(response.success()).isTrue();
+        assertThat(response.data()).isSameAs(payload);
+    }
+
+    @Test
+    void 入职计划成功返回ok包裹的产出() {
+        JsonNode payload = mapper.createObjectNode().putArray("checklist").addObject()
+                .put("item", "与 HR 确认报到时间");
+        when(onboardingPlanAgent.onboardingPlan(any())).thenReturn(payload);
+
+        ApiResponse<JsonNode> response = controller.onboardingPlan(new AiCareerClient.OnboardingPlanCommand(
+                "u-1", "of-1", mapper.createObjectNode().put("id", "of-1"), null));
 
         assertThat(response.success()).isTrue();
         assertThat(response.data()).isSameAs(payload);
