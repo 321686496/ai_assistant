@@ -1,0 +1,68 @@
+spring:
+  application:
+    name: career-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/aiinterview}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+    hikari:
+      maximum-pool-size: 10
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: career
+        jdbc:
+          time_zone: Asia/Shanghai
+  flyway:
+    enabled: true
+    create-schemas: true
+    schemas: career
+    locations: classpath:db/migration
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 20MB
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:nacos}
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 3000
+            read-timeout: 30000
+server:
+  port: ${SERVER_PORT:8089}
+ai:
+  security:
+    jwt-secret: ${JWT_SECRET:dev-only-secret-change-me-please}
+    jwt-ttl: ${JWT_TTL:12h}
+    gateway-secret: ${GATEWAY_SECRET:dev-only-secret-change-me-please}
+    internal-token: ${INTERNAL_TOKEN:dev-only-secret-change-me-please}
+  storage:
+    minio:
+      endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
+      access-key: ${MINIO_ACCESS_KEY:minioadmin}
+      secret-key: ${MINIO_SECRET_KEY:change-me-minio}
+      bucket: ${MINIO_BUCKET:career}
+  career:
+    parse:
+      max-file-size-bytes: ${CAREER_RESUME_MAX_BYTES:20971520}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+logging:
+  pattern:
+    level: "%5p [${spring.application.name:},%X{traceId:-}]"
