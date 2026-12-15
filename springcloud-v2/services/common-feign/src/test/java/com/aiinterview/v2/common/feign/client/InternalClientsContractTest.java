@@ -29,7 +29,8 @@ class InternalClientsContractTest {
         FeignClient annotation = UserAiQuotaClient.class.getAnnotation(FeignClient.class);
         assertThat(annotation.name()).isEqualTo("user-service");
         assertThat(annotation.path()).isEqualTo("/internal/users");
-        assertThat(methodNames(UserAiQuotaClient.class)).containsExactlyInAnyOrder("aiDebit", "aiUsageStats");
+        assertThat(methodNames(UserAiQuotaClient.class))
+                .containsExactlyInAnyOrder("aiDebit", "refundQuietly", "aiUsageStats");
     }
 
     @Test

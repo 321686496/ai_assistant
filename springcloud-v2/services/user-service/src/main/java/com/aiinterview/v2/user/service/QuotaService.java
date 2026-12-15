@@ -152,6 +152,29 @@ public class QuotaService {
     }
 
     /**
+     * AI 失败补偿退款：归还 1 次 credit，流水 kind=AI_REFUND（不计入调用量统计）。
+     * 幂等键 = 原扣减 operationId + ":refund"，重复退款只生效一次。
+     */
+    @Transactional
+    public AiQuotaView aiRefund(String userId, AiDebitRequest request) {
+        if (!QuotaKeys.ALL.contains(request.quotaKey())) {
+            throw BusinessException.badRequest("UNKNOWN_QUOTA_KEY", "未知的配额项：" + request.quotaKey());
+        }
+        UserProfile profile = lockOrCreate(userId);
+        Optional<QuotaOperation> previous = operations.findById(request.operationId());
+        if (previous.isPresent()) {
+            return AiQuotaView.of(previous.get(), request.quotaKey());
+        }
+        profile.applyGrant(null, null, 0, AI_ACTION_CREDIT);
+        QuotaOperation operation = new QuotaOperation(request.operationId(), userId, "AI_REFUND",
+                0, AI_ACTION_CREDIT, profile.getQuotaMinutes(), profile.getReportCredits());
+        operations.save(operation);
+        usageLogs.save(new UsageLog(userId, "AI_REFUND", 0, AI_ACTION_CREDIT,
+                profile.getQuotaMinutes(), profile.getReportCredits(), request.quotaKey(), request.note()));
+        return AiQuotaView.of(operation, request.quotaKey());
+    }
+
+    /**
      * AI 动作调用量统计：按 quotaKey 聚合（后台管道统计消费）。
      */
     @Transactional(readOnly = true)

@@ -20,6 +20,13 @@ public interface UserAiQuotaClient {
     ApiResponse<AiQuotaPayload> aiDebit(@PathVariable("id") String userId,
                                         @RequestBody AiDebitCommand command);
 
+    /**
+     * AI 失败补偿退款：operationId 需带 ":refund" 后缀；退款失败仅由调用方记日志，不阻断主流程。
+     */
+    @PostMapping("/{id}/quota/ai-refund")
+    ApiResponse<AiQuotaPayload> refundQuietly(@PathVariable("id") String userId,
+                                              @RequestBody AiDebitCommand command);
+
     /** 按 quotaKey 聚合的 AI 动作调用量（后台统计用）。 */
     @GetMapping("/ai-usage-stats")
     ApiResponse<Map<String, Long>> aiUsageStats();

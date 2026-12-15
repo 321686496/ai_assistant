@@ -101,6 +101,14 @@ public class InternalUserController {
     }
 
     /**
+     * AI 失败补偿退款（幂等键 = 扣减 operationId + ":refund"）。
+     */
+    @PostMapping("/{id}/quota/ai-refund")
+    public ApiResponse<AiQuotaView> aiRefund(@PathVariable String id, @Valid @RequestBody AiDebitRequest request) {
+        return ApiResponse.ok(quotaService.aiRefund(id, request));
+    }
+
+    /**
      * AI 动作调用量统计（按 quotaKey 聚合），后台管道统计消费。
      */
     @GetMapping("/ai-usage-stats")
