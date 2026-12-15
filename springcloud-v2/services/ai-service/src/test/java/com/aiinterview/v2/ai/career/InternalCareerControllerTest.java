@@ -20,15 +20,17 @@ import static org.mockito.Mockito.when;
  */
 class InternalCareerControllerTest {
 
-    // Task 4 形态：仅 mock ResumeParseAgent；Task 5-8 逐个追加 mock 与构造参数
+    // Task 5 形态：mock ResumeParseAgent + JdAnalysisAgent；Task 6-8 逐个追加 mock 与构造参数
     private ResumeParseAgent resumeParseAgent;
+    private JdAnalysisAgent jdAnalysisAgent;
     private InternalCareerController controller;
     private final ObjectMapper mapper = new ObjectMapper();
 
     @BeforeEach
     void setUp() {
         resumeParseAgent = mock(ResumeParseAgent.class);
-        controller = new InternalCareerController(resumeParseAgent);
+        jdAnalysisAgent = mock(JdAnalysisAgent.class);
+        controller = new InternalCareerController(resumeParseAgent, jdAnalysisAgent);
     }
 
     @Test
@@ -67,5 +69,17 @@ class InternalCareerControllerTest {
                     assertThat(e.getStatus()).isEqualTo(422);
                     assertThat(e.getCode()).isEqualTo("AI_GENERATION_FAILED");
                 });
+    }
+
+    @Test
+    void jd分析成功返回ok包裹的产出() {
+        JsonNode payload = mapper.createObjectNode().put("matchScore", 78);
+        when(jdAnalysisAgent.analyze(any())).thenReturn(payload);
+
+        ApiResponse<JsonNode> response = controller.analyzeJd(
+                new AiCareerClient.JdAnalysisCommand("u-1", "p-1", "负责订单系统研发", null));
+
+        assertThat(response.success()).isTrue();
+        assertThat(response.data()).isSameAs(payload);
     }
 }

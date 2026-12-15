@@ -26,17 +26,25 @@ public class InternalCareerController {
 
     private static final Logger log = LoggerFactory.getLogger(InternalCareerController.class);
 
-    // Task 4 形态：仅注入 ResumeParseAgent；Task 5-8 逐个追加依赖，Task 8 达到最终 5 参构造器
+    // Task 5 形态：注入 ResumeParseAgent + JdAnalysisAgent；Task 6-8 逐个追加依赖，Task 8 达到最终 5 参构造器
     private final ResumeParseAgent resumeParseAgent;
+    private final JdAnalysisAgent jdAnalysisAgent;
 
-    public InternalCareerController(ResumeParseAgent resumeParseAgent) {
+    public InternalCareerController(ResumeParseAgent resumeParseAgent, JdAnalysisAgent jdAnalysisAgent) {
         this.resumeParseAgent = resumeParseAgent;
+        this.jdAnalysisAgent = jdAnalysisAgent;
     }
 
     /** 简历解析 → profileJson（Produces §2.1）。 */
     @PostMapping("/resume-parse")
     public ApiResponse<JsonNode> parseResume(@RequestBody AiCareerClient.ResumeParseCommand command) {
         return respond("resume-parse", () -> resumeParseAgent.parse(command));
+    }
+
+    /** JD 分析 → analysisJson（Produces §2.2）。 */
+    @PostMapping("/jd-analysis")
+    public ApiResponse<JsonNode> analyzeJd(@RequestBody AiCareerClient.JdAnalysisCommand command) {
+        return respond("jd-analysis", () -> jdAnalysisAgent.analyze(command));
     }
 
     /** 统一降级包装：未预期异常一律转 422 降级信封，内部端点永不 5xx。 */
