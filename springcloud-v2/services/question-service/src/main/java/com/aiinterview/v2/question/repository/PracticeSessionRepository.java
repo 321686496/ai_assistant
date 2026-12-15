@@ -1,6 +1,7 @@
 package com.aiinterview.v2.question.repository;
 
 import com.aiinterview.v2.question.entity.PracticeSession;
+import com.aiinterview.v2.question.entity.PracticeSessionStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -14,6 +15,9 @@ public interface PracticeSessionRepository extends JpaRepository<PracticeSession
     Optional<PracticeSession> findByIdAndUserId(String id, String userId);
 
     Page<PracticeSession> findByUserId(String userId, Pageable pageable);
+
+    /** 列表按状态筛选（ONGOING / FINISHED），非法状态由 Service 转 400。 */
+    Page<PracticeSession> findByUserIdAndStatus(String userId, PracticeSessionStatus status, Pageable pageable);
 
     /** 复盘统计全量拉取（个人数据量可控）。 */
     List<PracticeSession> findByUserIdOrderByCreatedAtDesc(String userId);
