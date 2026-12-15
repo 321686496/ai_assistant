@@ -3,6 +3,7 @@ package com.aiinterview.v2.admin;
 import com.aiinterview.v2.admin.client.CareerAdminClient;
 import com.aiinterview.v2.admin.client.InterviewAdminClient;
 import com.aiinterview.v2.admin.client.PaymentAdminClient;
+import com.aiinterview.v2.admin.client.QuestionAdminClient;
 import com.aiinterview.v2.admin.client.ReportAdminClient;
 import com.aiinterview.v2.admin.client.UserAdminClient;
 import com.aiinterview.v2.admin.dto.AdminPlanCommand;
@@ -52,12 +53,13 @@ public class AdminController {
     private final AdminOverviewService overviewService;
     private final SystemConfigService configService;
     private final CareerAdminClient careerAdminClient;
+    private final QuestionAdminClient questionAdminClient;
 
     public AdminController(UserAdminClient userAdminClient, InterviewAdminClient interviewAdminClient,
                            ReportAdminClient reportAdminClient,
                            PaymentAdminClient paymentAdminClient,
                            AdminOverviewService overviewService, SystemConfigService configService,
-                           CareerAdminClient careerAdminClient) {
+                           CareerAdminClient careerAdminClient, QuestionAdminClient questionAdminClient) {
         this.userAdminClient = userAdminClient;
         this.interviewAdminClient = interviewAdminClient;
         this.reportAdminClient = reportAdminClient;
@@ -65,6 +67,7 @@ public class AdminController {
         this.overviewService = overviewService;
         this.configService = configService;
         this.careerAdminClient = careerAdminClient;
+        this.questionAdminClient = questionAdminClient;
     }
 
     @GetMapping("/overview")
@@ -84,6 +87,62 @@ public class AdminController {
         } catch (Exception e) {
             return ApiResponse.ok(Map.of("available", false));
         }
+    }
+
+    /**
+     * 题库列表（分页），原样透传 question-service 的 QuestionPageView。
+     */
+    @GetMapping("/questions")
+    public ApiResponse<JsonNode> questions(@RequestParam(required = false) String status,
+                                           @RequestParam(required = false) String type,
+                                           @RequestParam(required = false) String category,
+                                           @RequestParam(required = false) String keyword,
+                                           @RequestParam(defaultValue = "0") int page,
+                                           @RequestParam(defaultValue = "20") int size) {
+        UserContext.requireAdmin();
+        return questionAdminClient.list(status, type, category, keyword, page, size);
+    }
+
+    @PostMapping("/questions")
+    public ApiResponse<JsonNode> createQuestion(@RequestBody JsonNode body) {
+        UserContext.requireAdmin();
+        return questionAdminClient.create(body);
+    }
+
+    @GetMapping("/questions/{id}")
+    public ApiResponse<JsonNode> question(@PathVariable String id) {
+        UserContext.requireAdmin();
+        return questionAdminClient.get(id);
+    }
+
+    @PatchMapping("/questions/{id}")
+    public ApiResponse<JsonNode> updateQuestion(@PathVariable String id, @RequestBody JsonNode body) {
+        UserContext.requireAdmin();
+        return questionAdminClient.update(id, body);
+    }
+
+    @DeleteMapping("/questions/{id}")
+    public ApiResponse<Map<String, Object>> deleteQuestion(@PathVariable String id) {
+        UserContext.requireAdmin();
+        return questionAdminClient.delete(id);
+    }
+
+    @PostMapping("/questions/{id}/publish")
+    public ApiResponse<JsonNode> publishQuestion(@PathVariable String id) {
+        UserContext.requireAdmin();
+        return questionAdminClient.publish(id);
+    }
+
+    @PostMapping("/questions/{id}/disable")
+    public ApiResponse<JsonNode> disableQuestion(@PathVariable String id) {
+        UserContext.requireAdmin();
+        return questionAdminClient.disable(id);
+    }
+
+    @GetMapping("/questions/stats")
+    public ApiResponse<JsonNode> questionStats() {
+        UserContext.requireAdmin();
+        return questionAdminClient.stats();
     }
 
     @GetMapping("/users")

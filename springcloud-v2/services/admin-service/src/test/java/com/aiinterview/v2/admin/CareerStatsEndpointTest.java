@@ -1,6 +1,7 @@
 package com.aiinterview.v2.admin;
 
 import com.aiinterview.v2.admin.client.CareerAdminClient;
+import com.aiinterview.v2.admin.client.QuestionAdminClient;
 import com.aiinterview.v2.admin.service.AdminOverviewService;
 import com.aiinterview.v2.admin.service.SystemConfigService;
 import com.aiinterview.v2.common.api.ApiResponse;
@@ -35,7 +36,8 @@ class CareerStatsEndpointTest {
                 mock(com.aiinterview.v2.admin.client.PaymentAdminClient.class),
                 mock(AdminOverviewService.class),
                 mock(SystemConfigService.class),
-                careerAdminClient);
+                careerAdminClient,
+                mock(QuestionAdminClient.class));
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
