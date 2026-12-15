@@ -134,6 +134,12 @@ public class ApplicationService {
         applications.save(application);
     }
 
+    /** Task 12 复用：状态联动（accept 置 ACCEPTED）后独立落库，update/delete 已内联 save。 */
+    @Transactional
+    public Application save(Application application) {
+        return applications.save(application);
+    }
+
     /** Task 11/12/13/14 复用：归属校验（他人/已删一律 404）。terminal 状态校验在调用方。 */
     @Transactional(readOnly = true)
     public Application requireOwned(String userId, String applicationId) {

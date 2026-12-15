@@ -3,10 +3,13 @@ package com.aiinterview.v2.career.web;
 import com.aiinterview.v2.career.dto.ApplicationDtos.ApplicationCommand;
 import com.aiinterview.v2.career.dto.ApplicationDtos.ApplicationUpdateCommand;
 import com.aiinterview.v2.career.dto.ApplicationDtos.ApplicationView;
+import com.aiinterview.v2.career.dto.OfferDtos.OfferCommand;
+import com.aiinterview.v2.career.dto.OfferDtos.OfferView;
 import com.aiinterview.v2.career.dto.RoundDtos.RoundCommand;
 import com.aiinterview.v2.career.dto.RoundDtos.RoundUpdateCommand;
 import com.aiinterview.v2.career.dto.RoundDtos.RoundView;
 import com.aiinterview.v2.career.service.ApplicationService;
+import com.aiinterview.v2.career.service.OfferService;
 import com.aiinterview.v2.career.service.RoundService;
 import com.aiinterview.v2.common.api.ApiPaths;
 import com.aiinterview.v2.common.api.ApiResponse;
@@ -30,10 +33,13 @@ public class ApplicationController {
 
     private final ApplicationService applicationService;
     private final RoundService roundService;
+    private final OfferService offerService;
 
-    public ApplicationController(ApplicationService applicationService, RoundService roundService) {
+    public ApplicationController(ApplicationService applicationService, RoundService roundService,
+                                 OfferService offerService) {
         this.applicationService = applicationService;
         this.roundService = roundService;
+        this.offerService = offerService;
     }
 
     @GetMapping
@@ -93,5 +99,16 @@ public class ApplicationController {
         return ApiResponse.ok(Map.of("ok", true));
     }
 
-    // POST /{id}/offers 在 Task 12 追加
+    /** 录入 Offer（出厂 RECEIVED，挂在指定申请下）。 */
+    @PostMapping("/{id}/offers")
+    public ApiResponse<OfferView> createOffer(@PathVariable String id,
+                                              @RequestBody OfferCommand command) {
+        return ApiResponse.ok(offerService.create(UserContext.requireUserId(), id, command));
+    }
+
+    /** 该申请下的 Offer 列表（按收到时间倒序）。 */
+    @GetMapping("/{id}/offers")
+    public ApiResponse<List<OfferView>> listOffers(@PathVariable String id) {
+        return ApiResponse.ok(offerService.list(UserContext.requireUserId(), id));
+    }
 }
