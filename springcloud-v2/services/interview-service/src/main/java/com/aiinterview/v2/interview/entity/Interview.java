@@ -49,6 +49,14 @@ public class Interview {
     @Column(name = "minutes_billed", nullable = false)
     private int minutesBilled;
 
+    /** 可选：关联的求职申请 id（career-service），NULL=未关联，行为与旧版一致 */
+    @Column(name = "application_id", length = 36)
+    private String applicationId;
+
+    /** 可选：关联的求职轮次 id（career-service），与 applicationId 同时设置/解除 */
+    @Column(name = "round_id", length = 36)
+    private String roundId;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 
@@ -60,16 +68,27 @@ public class Interview {
     }
 
     public static Interview start(String id, String userId, String title, String scenarioId) {
+        return start(id, userId, title, scenarioId, null, null);
+    }
+
+    public static Interview start(String id, String userId, String title, String scenarioId,
+                                  String applicationId, String roundId) {
         Interview interview = new Interview();
         Instant now = Instant.now();
         interview.id = id;
         interview.userId = userId;
         interview.title = title == null ? "" : title;
         interview.scenarioId = scenarioId == null ? "" : scenarioId;
+        interview.applicationId = normalizeLink(applicationId);
+        interview.roundId = normalizeLink(roundId);
         interview.status = "LIVE";
         interview.startedAt = now;
         interview.createdAt = now;
         return interview;
+    }
+
+    private static String normalizeLink(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     public void rename(String title) {
@@ -85,6 +104,14 @@ public class Interview {
         this.durationSec = Math.max(0, durationSec);
         this.audioBytes = Math.max(0, audioBytes);
         this.minutesBilled = (int) Math.max(1, Math.ceil(this.durationSec / 60d));
+    }
+
+    /**
+     * 申请被删除时由内部接口调用：仅解除关联，面试记录本身保留。
+     */
+    public void detachApplication() {
+        this.applicationId = null;
+        this.roundId = null;
     }
 
     public boolean isFinished() {
@@ -133,6 +160,14 @@ public class Interview {
 
     public long getAudioBytes() {
         return audioBytes;
+    }
+
+    public String getApplicationId() {
+        return applicationId;
+    }
+
+    public String getRoundId() {
+        return roundId;
     }
 
     public int getMinutesBilled() {

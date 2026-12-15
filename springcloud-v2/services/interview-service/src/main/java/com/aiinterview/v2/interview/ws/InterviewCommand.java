@@ -16,6 +16,8 @@ public record InterviewCommand(
         @JsonProperty("interview_id") String interviewId,
         @JsonProperty("last_utterance_seq") Integer lastUtteranceSeq,
         @JsonProperty("utterance_ids") List<String> utteranceIds,
+        @JsonProperty("application_id") String applicationId,
+        @JsonProperty("round_id") String roundId,
         String speaker) {
 
     public String typeOrUnknown() {

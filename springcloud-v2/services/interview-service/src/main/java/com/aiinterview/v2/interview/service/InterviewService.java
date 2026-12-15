@@ -69,7 +69,26 @@ public class InterviewService {
 
     @Transactional(readOnly = true)
     public List<InterviewView> list(String userId) {
-        List<Interview> rows = interviews.findByUserIdOrderByStartedAtDesc(userId);
+        return toViews(interviews.findByUserIdOrderByStartedAtDesc(userId));
+    }
+
+    /**
+     * 内部接口：按求职申请查询关联的全部面试（智能体工具 / 管道回溯）。
+     */
+    @Transactional(readOnly = true)
+    public List<InterviewView> listByApplication(String applicationId) {
+        return toViews(interviews.findByApplicationId(applicationId));
+    }
+
+    /**
+     * 内部接口：申请删除时批量解除面试关联，返回解除条数。
+     */
+    @Transactional
+    public int detachApplication(String applicationId) {
+        return interviews.clearApplicationLink(applicationId);
+    }
+
+    private List<InterviewView> toViews(List<Interview> rows) {
         if (rows.isEmpty()) {
             return List.of();
         }

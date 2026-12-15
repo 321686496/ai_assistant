@@ -2,12 +2,14 @@ package com.aiinterview.v2.interview.web;
 
 import com.aiinterview.v2.common.api.ApiResponse;
 import com.aiinterview.v2.interview.dto.InterviewDetailView;
+import com.aiinterview.v2.interview.dto.InterviewView;
 import com.aiinterview.v2.interview.dto.ScenarioAdminView;
 import com.aiinterview.v2.interview.dto.ScenarioCommand;
 import com.aiinterview.v2.interview.repository.InterviewRepository;
 import com.aiinterview.v2.interview.service.InterviewService;
 import com.aiinterview.v2.interview.service.ScenarioService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -49,6 +51,23 @@ public class InternalInterviewController {
                 "finishedInterviews", finished,
                 "activeInterviews", active,
                 "totalMinutes", minutes));
+    }
+
+    @GetMapping("/interviews/by-application/{applicationId}")
+    public ApiResponse<List<InterviewView>> byApplication(@PathVariable String applicationId) {
+        return ApiResponse.ok(interviewService.listByApplication(applicationId));
+    }
+
+    /**
+     * 申请删除时解除面试关联（面试记录保留，仅置空 applicationId/roundId）。
+     */
+    @PostMapping("/interviews/detach-application")
+    public ApiResponse<Map<String, Object>> detachApplication(@Valid @RequestBody DetachCommand command) {
+        int detached = interviewService.detachApplication(command.applicationId());
+        return ApiResponse.ok(Map.of("detached", detached));
+    }
+
+    public record DetachCommand(@NotBlank String applicationId) {
     }
 
     @GetMapping("/interviews/{interviewId}")

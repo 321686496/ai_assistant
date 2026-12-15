@@ -2,7 +2,9 @@ package com.aiinterview.v2.interview.repository;
 
 import com.aiinterview.v2.interview.entity.Interview;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
 import java.util.List;
@@ -20,4 +22,11 @@ public interface InterviewRepository extends JpaRepository<Interview, String> {
 
     @Query("select coalesce(sum(i.durationSec), 0) from Interview i")
     long sumDurationSec();
+
+    List<Interview> findByApplicationId(String applicationId);
+
+    /** 申请删除时批量解除关联，返回解除条数。 */
+    @Modifying
+    @Query("update Interview i set i.applicationId = null, i.roundId = null where i.applicationId = :applicationId")
+    int clearApplicationLink(@Param("applicationId") String applicationId);
 }
