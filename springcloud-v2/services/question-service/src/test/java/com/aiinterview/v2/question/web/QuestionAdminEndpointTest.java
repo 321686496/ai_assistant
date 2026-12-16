@@ -11,7 +11,9 @@ import com.aiinterview.v2.question.entity.Difficulty;
 import com.aiinterview.v2.question.entity.Question;
 import com.aiinterview.v2.question.entity.QuestionStatus;
 import com.aiinterview.v2.question.entity.QuestionType;
+import com.aiinterview.v2.question.service.AiGenerateService;
 import com.aiinterview.v2.question.service.QuestionAdminService;
+import com.aiinterview.v2.question.service.RecommendService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,7 +52,8 @@ class QuestionAdminEndpointTest {
         mockMvc = MockMvcBuilders.standaloneSetup(new QuestionBankController(questionAdminService))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
-        internalMockMvc = MockMvcBuilders.standaloneSetup(new InternalQuestionController(questionAdminService))
+        internalMockMvc = MockMvcBuilders.standaloneSetup(new InternalQuestionController(questionAdminService,
+                        mock(RecommendService.class), mock(AiGenerateService.class)))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
         UserContext.set(new UserContext.CurrentUser("admin-1", "ADMIN"));
