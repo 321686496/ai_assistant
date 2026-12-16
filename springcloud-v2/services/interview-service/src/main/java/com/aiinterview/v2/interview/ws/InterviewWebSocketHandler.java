@@ -205,6 +205,7 @@ public class InterviewWebSocketHandler extends AbstractWebSocketHandler {
             WavWriter wav = new WavWriter(audioDir.resolve(interviewId + ".wav"));
             interviews.save(interview);
             InterviewSession session = new InterviewSession(interviewId, userId, wav);
+            session.applicationId(interview.getApplicationId());
             session.questions(questions);
             session.bind(socket);
             socket.getAttributes().put(ATTR_INTERVIEW, interviewId);

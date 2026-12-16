@@ -242,6 +242,29 @@ public class InterviewService {
         }
     }
 
+    /**
+     * 追加 JD_DRIVEN 来源（Coach 注入成功后调用）：与 recordQuestionSources 的整体幂等跳过不同，
+     * 本方法按 type 去重后追加，可叠加在 BANK 来源之上；未关联申请或 jdDriven=false 时 no-op。
+     */
+    public void appendCareerSources(Interview interview, boolean jdDriven) {
+        if (!jdDriven || interview.getApplicationId() == null) {
+            return;
+        }
+        try {
+            List<Map<String, Object>> sources = new ArrayList<>(parseSources(interview));
+            boolean exists = sources.stream().anyMatch(item ->
+                    QuestionSources.TYPE_JD_DRIVEN.equals(String.valueOf(item.get("type"))));
+            if (exists) {
+                return;
+            }
+            sources.add(Map.of("type", QuestionSources.TYPE_JD_DRIVEN,
+                    "detail", "已按职位 JD 要求点增强 AI 参考回答"));
+            interview.recordSources(objectMapper.writeValueAsString(QuestionSources.metadata(sources)));
+        } catch (Exception e) {
+            log.warn("追加 JD 来源失败 interviewId={}: {}", interview.getId(), e.getMessage());
+        }
+    }
+
     /** 详情组装用：无来源时返回 null（JSON 中该字段缺省），有则透出结构化数组。 */
     private List<Map<String, Object>> sourcesOrNull(Interview interview) {
         List<Map<String, Object>> parsed = parseSources(interview);

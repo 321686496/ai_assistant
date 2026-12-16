@@ -36,6 +36,7 @@ public class InterviewSession {
     private volatile int scenarioIndex;
     private volatile ScheduledFuture<?> keepalive;
     private volatile ScheduledFuture<?> coachTask;
+    private volatile String applicationId;
     private final ByteArrayOutputStream asrBuffer = new ByteArrayOutputStream();
     private long asrOffsetBytes;
 
@@ -159,6 +160,15 @@ public class InterviewSession {
             previous.cancel(false);
             coachTask = null;
         }
+    }
+
+    /** 关联的求职申请（可空，null=未关联，行为与旧版一致）。 */
+    public void applicationId(String value) {
+        this.applicationId = value;
+    }
+
+    public String applicationId() {
+        return applicationId;
     }
 
     /**
