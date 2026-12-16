@@ -1,6 +1,7 @@
 package com.aiinterview.v2.report.service;
 
 import com.aiinterview.v2.common.error.BusinessException;
+import com.aiinterview.v2.common.feign.client.CareerInternalClient;
 import com.aiinterview.v2.report.client.AiClient;
 import com.aiinterview.v2.report.client.InterviewClient;
 import com.aiinterview.v2.report.client.InterviewClient.AnswerPayload;
@@ -102,6 +103,7 @@ public class ReportService {
     private final AiClient aiClient;
     private final KnowledgeClient knowledgeClient;
     private final QuotaClient quotaClient;
+    private final CareerInternalClient careerClient;
     private final ObjectProvider<ReportQueuePublisher> publisherProvider;
     private final ObjectMapper objectMapper;
     private final boolean mqEnabled;
@@ -111,6 +113,7 @@ public class ReportService {
 
     public ReportService(ReportRepository reports, InterviewClient interviewClient, AiClient aiClient,
                          KnowledgeClient knowledgeClient, QuotaClient quotaClient,
+                         CareerInternalClient careerClient,
                          ObjectProvider<ReportQueuePublisher> publisherProvider, ObjectMapper objectMapper,
                          @Value("${ai.mq.enabled:false}") boolean mqEnabled,
                          @Value("${ai.report.max-transcript-chars:20000}") int maxTranscriptChars,
@@ -121,6 +124,7 @@ public class ReportService {
         this.aiClient = aiClient;
         this.knowledgeClient = knowledgeClient;
         this.quotaClient = quotaClient;
+        this.careerClient = careerClient;
         this.publisherProvider = publisherProvider;
         this.objectMapper = objectMapper;
         this.mqEnabled = mqEnabled;
@@ -214,9 +218,10 @@ public class ReportService {
 
             String ragContext = scenarioBlock + (rag.context().isBlank() ? "（无）" : rag.context());
             String userPrompt = EVALUATION_USER_TMPL.formatted(position, transcript, ragContext);
-            String raw = chat(userPrompt);
+            String raw = chat(EVALUATION_SYSTEM, userPrompt);
 
             JsonNode data = ReportJson.extract(objectMapper, raw);
+            applyEnhancement(userId, interview, detail.sources(), transcript, data);
             int totalScore = data.path("total_score").asInt(0);
             report.markReady(totalScore, objectMapper.writeValueAsString(data),
                     reportModel == null || reportModel.isBlank() ? "default" : reportModel);
@@ -257,9 +262,9 @@ public class ReportService {
         }
     }
 
-    private String chat(String userPrompt) {
+    private String chat(String system, String userPrompt) {
         try {
-            var response = aiClient.chat(new AiClient.ChatCommand(EVALUATION_SYSTEM, userPrompt, true,
+            var response = aiClient.chat(new AiClient.ChatCommand(system, userPrompt, true,
                     4096, 0.2, reportModel == null || reportModel.isBlank() ? null : reportModel));
             if (response == null || !response.success() || response.data() == null
                     || response.data().content() == null || response.data().content().isBlank()) {
@@ -268,6 +273,57 @@ public class ReportService {
             return response.data().content();
         } catch (FeignException e) {
             throw new BusinessException(503, "AI_UNAVAILABLE", "AI 服务暂不可用（" + e.status() + "）");
+        }
+    }
+
+    /**
+     * 追加可选增强段（jdHits/sources）：任一步失败仅缺省，不影响主报告（向后兼容）。
+     * jdHits：面试关联申请时经 career-service 取 JD 分析 → 第二次 AI 调用生成命中分析；
+     * sources：interview metadata 的题目来源透传为展示文案数组（不依赖 AI）。
+     */
+    private void applyEnhancement(String userId, InterviewPayload interview,
+                                  List<Map<String, Object>> metadataSources, String transcript, JsonNode data) {
+        String applicationId = interview == null ? null : interview.applicationId();
+        try {
+            JsonNode jdHits = null;
+            if (applicationId != null && !applicationId.isBlank()) {
+                JsonNode analysis = fetchJdAnalysis(applicationId, userId);
+                List<String> requirements = JdEnhancement.extractRequirements(analysis);
+                if (!requirements.isEmpty()) {
+                    jdHits = generateJdHits(requirements, transcript);
+                }
+            }
+            JdEnhancement.mergeEnhancement(objectMapper, data, jdHits,
+                    JdEnhancement.formatSources(metadataSources));
+        } catch (Exception e) {
+            log.debug("报告增强段生成失败（缺省不影响主报告）interviewId={}: {}",
+                    interview == null ? "" : interview.id(), e.getMessage());
+        }
+    }
+
+    /** 关联申请的职位 JD 分析节点；申请不存在/无职位/未解析/career 不可用一律返回 null。 */
+    private JsonNode fetchJdAnalysis(String applicationId, String userId) {
+        try {
+            var response = careerClient.applicationStatus(applicationId, userId);
+            if (response == null || !response.success() || response.data() == null
+                    || response.data().position() == null) {
+                return null;
+            }
+            return response.data().position().analysis();
+        } catch (Exception e) {
+            log.debug("JD 分析读取失败 applicationId={}: {}", applicationId, e.getMessage());
+            return null;
+        }
+    }
+
+    /** 第二次 AI 调用生成命中分析并规整；AI 不可用或输出不可解析返回 null（缺省）。 */
+    private JsonNode generateJdHits(List<String> requirements, String transcript) {
+        try {
+            String raw = chat(JD_HITS_SYSTEM, JdEnhancement.buildHitsUserPrompt(requirements, transcript));
+            return JdEnhancement.normalizeHits(objectMapper, ReportJson.extract(objectMapper, raw));
+        } catch (Exception e) {
+            log.debug("JD 命中分析生成失败（报告保持缺省）: {}", e.getMessage());
+            return null;
         }
     }
 
