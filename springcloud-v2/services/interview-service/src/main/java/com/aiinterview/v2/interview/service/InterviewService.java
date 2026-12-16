@@ -5,6 +5,7 @@ import com.aiinterview.v2.interview.client.ReportClient.ReportPayload;
 import com.aiinterview.v2.interview.dto.AnswerView;
 import com.aiinterview.v2.interview.dto.InterviewDetailView;
 import com.aiinterview.v2.interview.dto.InterviewView;
+import com.aiinterview.v2.interview.dto.MockInterviewCommand;
 import com.aiinterview.v2.interview.dto.UtteranceView;
 import com.aiinterview.v2.interview.entity.Answer;
 import com.aiinterview.v2.interview.entity.Interview;
@@ -28,6 +29,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -35,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * 面试历史、详情、音频、报告相关的领域服务。
@@ -43,6 +47,7 @@ import java.util.Set;
 public class InterviewService {
 
     private static final Logger log = LoggerFactory.getLogger(InterviewService.class);
+    private static final DateTimeFormatter MOCK_TITLE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     private final InterviewRepository interviews;
     private final UtteranceRepository utterances;
@@ -295,6 +300,50 @@ public class InterviewService {
 
     public Path audioDir() {
         return audioDir;
+    }
+
+    /**
+     * 智能体确认动作创建模拟面试：仅做额度预检 + 创建 LIVE 面试行（可携带申请/轮次关联）。
+     * 分钟扣费沿用"面试结束按时长扣费"的既有语义，创建时不预扣，避免双重计费。
+     */
+    @Transactional
+    public Map<String, Object> mockCreate(MockInterviewCommand command) {
+        String userId = command.userId();
+        if (userId == null || userId.isBlank()) {
+            throw BusinessException.badRequest("EMPTY_USER_ID", "userId 不能为空");
+        }
+        quotaGateway.assertCanStart(userId);
+        String scenarioId = command.scenarioId() == null ? "" : command.scenarioId().trim();
+        String interviewId = UUID.randomUUID().toString().replace("-", "");
+        String title = command.title() == null || command.title().isBlank()
+                ? "模拟面试 " + LocalDateTime.now().format(MOCK_TITLE_FORMAT)
+                : command.title().trim();
+        Interview interview = Interview.start(interviewId, userId, title, scenarioId,
+                command.applicationId(), command.roundId());
+        interviews.save(interview);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("interviewId", interviewId);
+        payload.put("title", title);
+        payload.put("scenarioId", scenarioId);
+        payload.put("applicationId", interview.getApplicationId());
+        payload.put("roundId", interview.getRoundId());
+        payload.put("status", interview.getStatus());
+        return payload;
+    }
+
+    /**
+     * ws start 复用判定：requestedInterviewId 非空时校验"存在 + 本人 + LIVE"，
+     * 命中返回既有行（复用接入，不新建）；不传/空白返回 null（新建路径，行为与旧版一致）。
+     */
+    public Interview resolveStartReuse(String userId, String requestedInterviewId) {
+        if (requestedInterviewId == null || requestedInterviewId.isBlank()) {
+            return null;
+        }
+        Interview existing = interviews.findById(requestedInterviewId.trim()).orElse(null);
+        if (existing == null || !userId.equals(existing.getUserId()) || !"LIVE".equals(existing.getStatus())) {
+            throw BusinessException.notFound("INTERVIEW_NOT_REUSABLE", "指定面试不存在、已结束或不属于当前用户");
+        }
+        return existing;
     }
 
     private AnswerView toAnswerView(Answer answer) {

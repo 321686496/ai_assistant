@@ -1,8 +1,10 @@
 package com.aiinterview.v2.interview.web;
 
 import com.aiinterview.v2.common.api.ApiResponse;
+import com.aiinterview.v2.common.error.BusinessException;
 import com.aiinterview.v2.interview.dto.InterviewDetailView;
 import com.aiinterview.v2.interview.dto.InterviewView;
+import com.aiinterview.v2.interview.dto.MockInterviewCommand;
 import com.aiinterview.v2.interview.dto.ScenarioAdminView;
 import com.aiinterview.v2.interview.dto.ScenarioCommand;
 import com.aiinterview.v2.interview.repository.InterviewRepository;
@@ -73,6 +75,20 @@ public class InternalInterviewController {
     @GetMapping("/interviews/{interviewId}")
     public ApiResponse<InterviewDetailView> detail(@PathVariable String interviewId) {
         return ApiResponse.ok(interviewService.detailInternal(interviewId));
+    }
+
+    /** 智能体确认动作创建模拟面试：场景校验在本层做，创建与额度预检委托 InterviewService。 */
+    @PostMapping("/interviews/mock-create")
+    public ApiResponse<Map<String, Object>> mockCreate(@RequestBody MockInterviewCommand command) {
+        String scenarioId = command.scenarioId() == null ? "" : command.scenarioId().trim();
+        if (!scenarioId.isBlank()) {
+            try {
+                scenarioService.activeQuestions(scenarioId);
+            } catch (Exception e) {
+                throw BusinessException.badRequest("SCENARIO_NOT_ACTIVE", "面试场景不存在或未启用");
+            }
+        }
+        return ApiResponse.ok(interviewService.mockCreate(command));
     }
 
     @GetMapping("/scenarios")

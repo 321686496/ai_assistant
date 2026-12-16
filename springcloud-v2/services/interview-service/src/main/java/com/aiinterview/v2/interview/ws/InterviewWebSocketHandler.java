@@ -182,7 +182,17 @@ public class InterviewWebSocketHandler extends AbstractWebSocketHandler {
     // ---------- 指令处理 ----------
 
     private void start(WebSocketSession socket, String userId, InterviewCommand command) {
-        String scenarioId = command.scenarioId() == null ? "" : command.scenarioId().trim();
+        // 智能体已创建的 LIVE 面试可凭 interview_id 复用接入；不传时走新建路径（行为与旧版一致）
+        Interview reuse;
+        try {
+            reuse = interviewService.resolveStartReuse(userId, command.interviewId());
+        } catch (BusinessException e) {
+            sendError(socket, e.getCode().toLowerCase(), e.getMessage());
+            return;
+        }
+        String requestedScenario = command.scenarioId() == null ? "" : command.scenarioId().trim();
+        // 复用既有面试且未显式指定场景时，沿用该行原场景出题
+        String scenarioId = reuse != null && requestedScenario.isEmpty() ? reuse.getScenarioId() : requestedScenario;
         List<Map<String, Object>> questions;
         try {
             questions = scenarioId.isEmpty() ? List.of() : scenarioService.activeQuestions(scenarioId);
@@ -191,19 +201,25 @@ public class InterviewWebSocketHandler extends AbstractWebSocketHandler {
             sendError(socket, e.getCode().toLowerCase(), e.getMessage());
             return;
         }
-        String interviewId = UUID.randomUUID().toString().replace("-", "");
-        String title = command.title() == null || command.title().isBlank()
-                ? "面试 " + LocalDateTime.now().format(TITLE_FORMAT)
-                : command.title().trim();
-        Interview interview = Interview.start(interviewId, userId, title, scenarioId,
-                command.applicationId(), command.roundId());
+        String interviewId = reuse != null ? reuse.getId() : UUID.randomUUID().toString().replace("-", "");
+        String title = reuse != null ? reuse.getTitle()
+                : command.title() == null || command.title().isBlank()
+                    ? "面试 " + LocalDateTime.now().format(TITLE_FORMAT) : command.title().trim();
+        Interview interview = reuse != null ? reuse
+                : Interview.start(interviewId, userId, title, scenarioId,
+                        command.applicationId(), command.roundId());
+        String sourcesBefore = interview.getMetadata();
         if (!questions.isEmpty()) {
             interviewService.recordQuestionSources(interview,
                     scenarioService.activeScenarioTitle(scenarioId), questions.size());
         }
         try {
             WavWriter wav = new WavWriter(audioDir.resolve(interviewId + ".wav"));
-            interviews.save(interview);
+            // 新建分支保持旧版无条件 save；复用分支只在来源 metadata 真实变化时落库，
+            // 否则复用行上 recordQuestionSources 的内存改动会丢失（无变化时不多写一次数据库）。
+            if (reuse == null || !java.util.Objects.equals(sourcesBefore, interview.getMetadata())) {
+                interviews.save(interview);
+            }
             InterviewSession session = new InterviewSession(interviewId, userId, wav);
             session.applicationId(interview.getApplicationId());
             session.questions(questions);
