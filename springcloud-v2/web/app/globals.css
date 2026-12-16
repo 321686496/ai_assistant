@@ -663,3 +663,44 @@ audio { max-width: 100%; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* ---------- 计划五：导航分组标签 ---------- */
+/* 侧栏窄屏折叠为两列时，分组标题独占整行 */
+.workspace-nav-label {
+  color: var(--text-faint);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 8px 10px 2px;
+  grid-column: 1 / -1;
+}
+
+/* ---------- 计划五：AI 产出卡片（职位解析/前情提要/对比结果/简历档案共用） ---------- */
+.ai-card {
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  margin-top: 12px;
+  display: grid;
+  gap: 8px;
+}
+.ai-card h4 { margin: 0; font-size: 0.95rem; }
+.ai-card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ai-list { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 0.88rem; line-height: 1.6; }
+.ai-plain { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 0.88rem; line-height: 1.6; }
+.ai-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.match-row { display: flex; align-items: center; gap: 10px; font-size: 0.85rem; }
+.match-row b { font-size: 1.1rem; }
+.match-bar { flex: 1; max-width: 220px; height: 8px; background: var(--bg-hover); border-radius: 4px; overflow: hidden; }
+.match-bar i { display: block; height: 100%; background: var(--accent); }
+.pre-wrap { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; font-size: 0.9rem; }
+
+/* ---------- 计划五：表单栅格与工具条 ---------- */
+/* 计划正文新页面写的 form-grid 在此统一改名为 career-form-grid：
+   既有 .form-grid（admin 等页在用）是「label 与控件平级」结构，样式不改，避免影响旧页面。
+   后续 Task 的表单容器一律用 .career-form-grid。 */
+.career-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 10px 0; }
+.career-form-grid label { display: grid; gap: 4px; font-size: 0.82rem; color: var(--text-dim); font-weight: 600; }
+.career-form-grid label input, .career-form-grid label select, .career-form-grid label textarea { font-weight: 400; color: var(--text); }
+.toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 14px 0; }
