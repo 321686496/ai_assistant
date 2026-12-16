@@ -80,6 +80,21 @@ public class ReportService {
 
             请输出评估 JSON。""";
 
+    /** JD 命中分析专用提示词（有关联申请且 JD 分析含要求点时的第二次 AI 调用；失败缺省不影响主报告）。 */
+    static final String JD_HITS_SYSTEM = """
+            你是资深技术面试评估专家。基于整场面试转写，逐条判断候选人对目标职位 JD 要求点的命中情况。
+            原则：
+            - 只依据转写内容判断；转写中没有相关表现的要求点判为未命中，禁止编造依据
+            - score 为 0-100 整数，≥60 视为命中（hit=true）；comment 必须引用转写中的原句或时间点，未命中时说明缺失的表现
+            - 顺序与输入要求点一致，逐条覆盖，不增不减
+
+            只输出一个 JSON 对象，结构如下（不要输出任何其他文本）：
+            {
+              "jd_hits": [
+                {"requirement": "JD 要求点原句", "hit": true, "score": 80, "comment": "依据（引用转写原句或时间点）"}
+              ]
+            }""";
+
     private static final int RAG_MAX_CHARS = 6000;
 
     private final ReportRepository reports;
