@@ -197,6 +197,10 @@ public class InterviewWebSocketHandler extends AbstractWebSocketHandler {
                 : command.title().trim();
         Interview interview = Interview.start(interviewId, userId, title, scenarioId,
                 command.applicationId(), command.roundId());
+        if (!questions.isEmpty()) {
+            interviewService.recordQuestionSources(interview,
+                    scenarioService.activeScenarioTitle(scenarioId), questions.size());
+        }
         try {
             WavWriter wav = new WavWriter(audioDir.resolve(interviewId + ".wav"));
             interviews.save(interview);

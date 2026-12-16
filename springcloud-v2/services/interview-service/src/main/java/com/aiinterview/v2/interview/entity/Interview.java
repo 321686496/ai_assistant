@@ -60,6 +60,10 @@ public class Interview {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 
+    /** 题目来源 metadata（JSON 字符串：{"sources":[{"type","count","detail"}]}）；NULL=未记录，行为与旧版一致 */
+    @Column(name = "metadata", columnDefinition = "text")
+    private String metadata;
+
     @Version
     @Column(nullable = false)
     private long version;
@@ -176,5 +180,16 @@ public class Interview {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    /** 记录题目来源 metadata（ws 出题路径调用；幂等由调用方保证，仅接受非空白 JSON） */
+    public void recordSources(String metadataJson) {
+        if (metadataJson != null && !metadataJson.isBlank()) {
+            this.metadata = metadataJson;
+        }
+    }
+
+    public String getMetadata() {
+        return metadata;
     }
 }

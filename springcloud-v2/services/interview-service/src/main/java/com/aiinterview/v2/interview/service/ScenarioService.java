@@ -63,6 +63,14 @@ public class ScenarioService {
         return questionsOf(scenario);
     }
 
+    /**
+     * ws 出题时取上架场景标题用于来源文案；场景不存在返回空串（不阻塞出题）。
+     */
+    @Transactional(readOnly = true)
+    public String activeScenarioTitle(String id) {
+        return scenarios.findByIdAndActiveTrue(id).map(Scenario::getTitle).orElse("");
+    }
+
     @Transactional
     public ScenarioAdminView create(ScenarioCommand command) {
         String id = UUID.randomUUID().toString().replace("-", "");

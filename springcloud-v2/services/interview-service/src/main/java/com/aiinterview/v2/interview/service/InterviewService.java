@@ -12,6 +12,7 @@ import com.aiinterview.v2.interview.entity.Utterance;
 import com.aiinterview.v2.interview.repository.AnswerRepository;
 import com.aiinterview.v2.interview.repository.InterviewRepository;
 import com.aiinterview.v2.interview.repository.UtteranceRepository;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -27,6 +28,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -113,7 +115,8 @@ public class InterviewService {
                 .map(this::toAnswerView).toList();
         long count = utteranceViews.size();
         boolean hasReport = reportGateway.exists(List.of(interviewId)).contains(interviewId);
-        return new InterviewDetailView(InterviewView.of(interview, count, hasReport), utteranceViews, answerViews);
+        return new InterviewDetailView(InterviewView.of(interview, count, hasReport), utteranceViews, answerViews,
+                sourcesOrNull(interview));
     }
 
     @Transactional
@@ -194,6 +197,58 @@ public class InterviewService {
     }
 
     /**
+     * ws 出题时记录题目来源 metadata：仅当面试关联求职申请且实际推送了场景题目时写入；
+     * 已有 sources 时幂等跳过（复用接入/重复 start 不覆盖）；序列化失败仅告警，不阻塞面试开始。
+     */
+    public void recordQuestionSources(Interview interview, String scenarioTitle, int questionCount) {
+        if (interview.getApplicationId() == null || questionCount <= 0) {
+            return;
+        }
+        if (!parseSources(interview).isEmpty()) {
+            return;
+        }
+        try {
+            interview.recordSources(objectMapper.writeValueAsString(
+                    QuestionSources.metadata(List.of(QuestionSources.bank(scenarioTitle, questionCount)))));
+        } catch (Exception e) {
+            log.warn("记录题目来源失败 interviewId={}: {}", interview.getId(), e.getMessage());
+        }
+    }
+
+    /**
+     * 解析 metadata 中的 sources 数组；未记录、结构非法或元素非对象一律返回空列表。
+     */
+    public List<Map<String, Object>> parseSources(Interview interview) {
+        String metadata = interview.getMetadata();
+        if (metadata == null || metadata.isBlank()) {
+            return List.of();
+        }
+        try {
+            JsonNode sources = objectMapper.readTree(metadata).path("sources");
+            if (!sources.isArray() || sources.isEmpty()) {
+                return List.of();
+            }
+            List<Map<String, Object>> items = new ArrayList<>();
+            for (JsonNode item : sources) {
+                if (item.isObject()) {
+                    items.add(objectMapper.convertValue(item, new TypeReference<Map<String, Object>>() {
+                    }));
+                }
+            }
+            return items;
+        } catch (Exception e) {
+            log.warn("题目来源 metadata 解析失败 interviewId={}: {}", interview.getId(), e.getMessage());
+            return List.of();
+        }
+    }
+
+    /** 详情组装用：无来源时返回 null（JSON 中该字段缺省），有则透出结构化数组。 */
+    private List<Map<String, Object>> sourcesOrNull(Interview interview) {
+        List<Map<String, Object>> parsed = parseSources(interview);
+        return parsed.isEmpty() ? null : parsed;
+    }
+
+    /**
      * 报告服务等内部调用：不校验归属，只按 id 取详情。
      */
     @Transactional(readOnly = true)
@@ -206,7 +261,7 @@ public class InterviewService {
         List<AnswerView> answerViews = answers.findByInterviewIdOrderByCreatedAtAsc(interviewId).stream()
                 .map(this::toAnswerView).toList();
         return new InterviewDetailView(InterviewView.of(interview, utteranceViews.size(), false),
-                utteranceViews, answerViews);
+                utteranceViews, answerViews, sourcesOrNull(interview));
     }
 
     @Transactional(readOnly = true)
