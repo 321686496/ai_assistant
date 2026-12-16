@@ -144,7 +144,7 @@ function ReportContent({ id }: { id: string }) {
       <button className="ghost" onClick={() => router.push("/home")}>← 返回</button>
       {detail && (
         <>
-          <h2 style={{ margin: "14px 0 4px" }}>{detail.title || "面试复盘"}</h2>
+          <header className="page-heading report-title"><h1>{detail.title || "面试复盘"}</h1></header>
           <div className="hint">
             时长 {Math.floor(detail.duration_sec / 60)} 分钟 ·{" "}
             {audioUrl ? (

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { post } from "@/lib/api";
 import { showToast } from "../../components/Toast";
+import { ThemeToggle } from "../../components/Providers";
 
 export default function DummyPayPage() {
   const [orderId, setOrderId] = useState("");
@@ -36,8 +37,9 @@ export default function DummyPayPage() {
   }
 
   return (
-    <div className="auth-main" style={{ minHeight: "100vh" }}>
-      <div className="card auth-card" style={{ maxWidth: 420 }}>
+    <div className="auth-main checkout">
+      <div className="standalone-controls"><ThemeToggle /></div>
+      <div className="card auth-card">
         <h1 style={{ fontSize: "1.3rem" }}>测试收银台</h1>
         <p className="hint" style={{ marginBottom: 14 }}>
           当前为本地测试支付通道，不会产生真实扣款。订单号：<b style={{ color: "var(--text)" }}>{orderId || "—"}</b>

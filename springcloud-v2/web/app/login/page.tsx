@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { normalizeAuth, post } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { Logo } from "../components/Logo";
+import { ThemeToggle } from "../components/Providers";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -47,16 +48,22 @@ export default function LoginPage() {
         </ul>
       </aside>
       <main className="auth-main">
+        <div className="standalone-controls">
+          <Link href="/" className="brand auth-mobile-brand"><Logo />AI 面试助手</Link>
+          <ThemeToggle />
+        </div>
         <form className="card auth-card" onSubmit={submit}>
           <h1>登录</h1>
-          <div className="sub">面试实时参考回答 · 复盘评分 · 知识库</div>
-          <div className="field">
-            <input type="email" placeholder="邮箱" value={email} onChange={(e) => setEmail(e.target.value)} required />
-          </div>
-          <div className="field">
-            <input type="password" placeholder="密码" value={password} onChange={(e) => setPassword(e.target.value)} required />
-          </div>
-          <div className="err">{err}</div>
+          <p className="sub">登录后进入面试工作台。</p>
+          <label className="field">
+            邮箱
+            <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          </label>
+          <label className="field">
+            密码
+            <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+          </label>
+          {err && <p className="err" role="alert">{err}</p>}
           <button style={{ width: "100%" }} disabled={busy}>{busy ? "登录中…" : "登录"}</button>
           <div className="row">
             <span>还没有账号？</span>

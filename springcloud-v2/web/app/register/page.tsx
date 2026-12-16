@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { normalizeAuth, post } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { Logo } from "../components/Logo";
+import { ThemeToggle } from "../components/Providers";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -52,19 +53,26 @@ export default function RegisterPage() {
         </ul>
       </aside>
       <main className="auth-main">
+        <div className="standalone-controls">
+          <Link href="/" className="brand auth-mobile-brand"><Logo />AI 面试助手</Link>
+          <ThemeToggle />
+        </div>
         <form className="card auth-card" onSubmit={submit}>
-          <h1>注册</h1>
-          <div className="sub">注册即赠送免费面试时长与复盘次数</div>
-          <div className="field">
-            <input type="email" placeholder="邮箱" value={email} onChange={(e) => setEmail(e.target.value)} required />
-          </div>
-          <div className="field">
-            <input placeholder="昵称（可选）" value={nickname} onChange={(e) => setNickname(e.target.value)} />
-          </div>
-          <div className="field">
-            <input type="password" placeholder="密码（至少 8 位）" value={password} onChange={(e) => setPassword(e.target.value)} required />
-          </div>
-          <div className="err">{err}</div>
+          <h1>创建账号</h1>
+          <p className="sub">注册即赠送免费面试时长与复盘次数。</p>
+          <label className="field">
+            邮箱
+            <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          </label>
+          <label className="field">
+            昵称（可选）
+            <input autoComplete="nickname" value={nickname} onChange={(e) => setNickname(e.target.value)} />
+          </label>
+          <label className="field">
+            密码（至少 8 位）
+            <input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+          </label>
+          {err && <p className="err" role="alert">{err}</p>}
           <button style={{ width: "100%" }} disabled={busy}>{busy ? "注册中…" : "注册"}</button>
           <div className="row">
             <span>已有账号？</span>

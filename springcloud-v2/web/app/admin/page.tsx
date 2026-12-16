@@ -11,6 +11,7 @@ import { asArray, asRecord, del, get, normalizeUser, patch, post, put } from "@/
 import { useAuth } from "@/lib/auth";
 import { fmtMoney } from "@/lib/format";
 import { Logo } from "../components/Logo";
+import { ThemeToggle } from "../components/Providers";
 import { showToast } from "../components/Toast";
 import AiConfigGroupsSection from "./AiConfigGroupsSection";
 import GlobalKbSection from "./GlobalKbSection";
@@ -199,9 +200,9 @@ export default function AdminPage() {
           <span>AI 面试助手</span>
         </Link>
         <div className="admin-tag">管理控制台</div>
-        <nav className="admin-nav">
+        <nav className="admin-nav" aria-label="管理后台导航">
           {SECTIONS.map((item) => (
-            <button key={item.key} className={tab === item.key ? "active" : ""} onClick={() => setTab(item.key)}>
+            <button key={item.key} className={tab === item.key ? "active" : ""} aria-current={tab === item.key ? "page" : undefined} onClick={() => setTab(item.key)}>
               {item.label}
             </button>
           ))}
@@ -210,8 +211,11 @@ export default function AdminPage() {
       </aside>
       <main className="admin-main">
         <header className="admin-head">
-          <h2>{current.label}</h2>
-          <p>{current.desc}</p>
+          <div>
+            <h1>{current.label}</h1>
+            <p>{current.desc}</p>
+          </div>
+          <ThemeToggle />
         </header>
         {tab === "overview" && <OverviewSection />}
         {tab === "users" && <UsersSection />}

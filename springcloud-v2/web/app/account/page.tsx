@@ -8,9 +8,9 @@ function AccountContent() {
   const { user } = useAuth();
   if (!user) return null;
   return (
-    <div className="page" style={{ maxWidth: 560 }}>
-      <div className="section-title" style={{ marginTop: 0 }}>账号信息</div>
-      <div className="card">
+    <div className="page account-page">
+      <header className="page-heading"><h1>账号信息</h1></header>
+      <div className="card account-details">
         <div className="list-item"><span className="hint">邮箱</span><b>{user.email}</b></div>
         <div className="list-item"><span className="hint">昵称</span><b>{user.nickname || "-"}</b></div>
         <div className="list-item"><span className="hint">当前方案</span><b>{planLabel(user.plan)}</b></div>

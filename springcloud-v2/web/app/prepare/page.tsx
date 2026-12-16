@@ -248,7 +248,7 @@ function PrepareContent() {
 
   return (
     <main className="page prepare-page">
-      <header className="prepare-intro">
+      <header className="prepare-intro page-heading">
         <h1>面试备考</h1>
         <p className="hint">围绕目标岗位追问考点、练习题目，或制定复习计划。</p>
       </header>

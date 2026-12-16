@@ -104,10 +104,10 @@ function BillingContent() {
 
   return (
     <div className="page">
-      <div className="section-title" style={{ marginTop: 0 }}>会员方案</div>
-      <p className="hint">
-        当前方案：{planLabel(user?.plan || "free")} · 剩余 {user?.quota_minutes} 分钟面试时长 · {user?.report_credits} 次复盘分析
-      </p>
+      <header className="page-heading">
+        <h1>会员方案</h1>
+        <p className="hint">当前方案：{planLabel(user?.plan || "free")} · 剩余 {user?.quota_minutes} 分钟面试时长 · {user?.report_credits} 次复盘分析</p>
+      </header>
       <div className="plans-grid">
         {plans.map((p, idx) => (
           <div className={`card plan-card ${idx === 0 ? "hot" : ""}`} key={p.code}>

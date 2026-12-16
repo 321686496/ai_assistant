@@ -9,7 +9,18 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="zh-CN">
+    <html lang="zh-CN" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: `
+          (() => {
+            let saved;
+            try { saved = localStorage.getItem('interview-theme'); } catch {}
+            document.documentElement.dataset.theme = saved === 'light' || saved === 'dark'
+              ? saved
+              : 'light';
+          })();
+        ` }} />
+      </head>
       <body>
         <Providers>{children}</Providers>
       </body>

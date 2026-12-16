@@ -137,7 +137,7 @@ function KbContent() {
 
   return (
     <div className="page">
-      <div className="section-title" style={{ marginTop: 0 }}>知识库</div>
+      <header className="page-heading"><h1>知识库</h1></header>
       <p className="hint">
         上传你的面试方法论 / 高分回答模板（支持 txt、md、pdf、docx，10MB 以内）。
         AI 的实时参考回答与复盘评分都会优先参考这里的内容。
@@ -151,7 +151,7 @@ function KbContent() {
           </>
         )}
       </p>
-      <div style={{ display: "flex", gap: 10, alignItems: "center", margin: "14px 0" }}>
+      <div className="kb-toolbar">
         <input type="file" accept=".txt,.md,.pdf,.docx" ref={fileRef} style={{ maxWidth: 320 }} />
         <button onClick={upload} disabled={busy}>{busy ? "处理中…" : "上传"}</button>
         <div style={{ flex: 1 }} />

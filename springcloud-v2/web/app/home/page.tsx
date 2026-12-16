@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { asArray, asRecord, get, post, toEpochSeconds } from "@/lib/api";
+import { asArray, get, post, toEpochSeconds } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { showToast } from "../components/Toast";
 import { Shell } from "../components/Shell";
 import { clearLiveSession } from "@/lib/interview-ws";
@@ -65,16 +66,23 @@ function fmt(sec: number) {
 
 function HomeContent() {
   const router = useRouter();
-  const [rows, setRows] = useState<InterviewRow[]>([]);
-  const [scenarios, setScenarios] = useState<ScenarioInfo[]>([]);
+  const { user } = useAuth();
+  const [rows, setRows] = useState<InterviewRow[] | null>(null);
+  const [scenarios, setScenarios] = useState<ScenarioInfo[] | null>(null);
+  const [rowsFailed, setRowsFailed] = useState(false);
+  const [scenariosFailed, setScenariosFailed] = useState(false);
+  const [prepareCount, setPrepareCount] = useState<number | null>(null);
   const liveStatus = useLive((s) => s.status);
 
   useEffect(() => {
     get<unknown>("/interviews")
-      .then((data) => setRows(normalizeRows(data)))
-      .catch(() => {});
+      .then((data) => setRows(normalizeRows(data).sort((a, b) => b.started_at - a.started_at)))
+      .catch(() => setRowsFailed(true));
     get<unknown>("/scenarios")
       .then((data) => setScenarios(normalizeScenarios(data)))
+      .catch(() => setScenariosFailed(true));
+    get<unknown[]>("/ai/prepare/sessions")
+      .then((sessions) => setPrepareCount(sessions.length))
       .catch(() => {});
   }, []);
 
@@ -101,87 +109,104 @@ function HomeContent() {
     }
   }
 
+  const finished = rows?.filter((row) => row.status === "finished");
+  const seconds = finished?.reduce((total, row) => total + row.duration_sec, 0);
+  const today = new Date();
+  const activity = rows && Array.from({ length: 7 }, (_, index) => {
+    const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() + index - 6);
+    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
+    const count = rows.filter((row) => row.started_at * 1000 >= +start && row.started_at * 1000 < +end).length;
+    return { label: `${start.getMonth() + 1}/${start.getDate()}`, count };
+  });
+  const maxActivity = Math.max(1, ...(activity?.map((day) => day.count) ?? []));
+
   return (
-    <div className="page">
-      {/* 主行动区 */}
-      <section className="home-cta">
+    <div className="page home-page">
+      <header className="page-heading home-heading">
         <div>
-          <h1>面试进行中，答案就在手边</h1>
-          <p className="hint">
-            实时转写双方对话，面试官提问后自动给出参考回答；对话全程保存，结束后可生成复盘报告。
-          </p>
+          <h1>{user?.nickname.trim() ? `你好，${user.nickname.trim()}` : "你好，欢迎回来"}</h1>
+          <p className="hint">查看练习记录，或开始下一场面试。</p>
         </div>
-        <button className="cta-primary" onClick={startInterview} disabled={liveStatus === "recording"}>
-          {liveStatus === "recording" ? <span className="rec-dot" /> : <span className="rec-dot" style={{ animation: "none" }} />}
-          开始实时面试
-        </button>
-      </section>
-
-      <section className="card prepare-home-entry">
-        <div>
-          <h2>面试备考</h2>
-          <p className="hint">按目标岗位梳理复习重点、练习面试题，或制定备考计划。</p>
+        <div className="home-heading-actions">
+          <a href="#practice" className="home-practice-link">选择模拟场景</a>
+          {liveStatus === "recording" ? (
+            <Link href="/live" className="action-link home-start"><span className="rec-dot" />返回进行中的面试</Link>
+          ) : (
+            <button className="home-start" onClick={startInterview}>开始实时面试 <span aria-hidden="true">↗</span></button>
+          )}
         </div>
-        <Link href="/prepare" className="prepare-home-link">进入备考</Link>
+      </header>
+
+      <dl className="home-metrics">
+        <div className="stat"><dt className="k">已结束面试</dt><dd className="v">{finished?.length ?? "—"}</dd></div>
+        <div className="stat"><dt className="k">已有复盘</dt><dd className="v">{rows?.filter((r) => r.has_report).length ?? "—"}</dd></div>
+        <div className="stat"><dt className="k">累计面试时长</dt><dd className="v">{seconds === undefined ? "—" : `${Math.floor(seconds / 3600)}:${fmt(seconds % 3600).padStart(5, "0")}`}</dd></div>
+        <div className="stat"><dt className="k">可用模拟场景</dt><dd className="v">{scenarios?.length ?? "—"}</dd></div>
+      </dl>
+
+      <div className="home-layout">
+        <section className="card home-activity" aria-labelledby="home-history-title">
+          <h2 id="home-history-title">面试记录</h2>
+          {rows?.length ? (
+            <div className="home-table-scroll" tabIndex={0} role="region" aria-label="面试记录表格">
+              <table className="table home-table" aria-labelledby="home-history-title">
+                <thead><tr><th scope="col">面试</th><th scope="col">状态</th><th scope="col">时长</th><th scope="col">复盘</th></tr></thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr key={row.id}>
+                      <td><strong>{row.title || "未命名面试"}</strong><small>{row.started_at ? new Date(row.started_at * 1000).toLocaleString("zh-CN") : "时间未知"} · {row.utterance_count} 段对话</small></td>
+                      <td><span className={`badge ${row.status === "finished" ? "green" : "amber"}`}>{row.status === "finished" ? "已结束" : "进行中"}</span></td>
+                      <td>{fmt(row.duration_sec)}</td>
+                      <td>{row.has_report || row.status === "finished" ? <Link href={`/report/${row.id}`}>{row.has_report ? "查看复盘" : "生成复盘"}</Link> : "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="empty" role="status">{rowsFailed ? "面试记录加载失败" : rows ? "还没有面试记录" : "正在加载面试记录…"}</p>
+          )}
+        </section>
+
+        <aside className="home-actions" aria-label="练习概览">
+          <section className="card">
+            <h2>近七天面试</h2>
+            {activity ? (
+              <ul className="home-chart" aria-label="每日面试场次">
+                {activity.map((day) => <li key={day.label}><strong>{day.count}<span className="home-chart-unit"> 场</span></strong><i aria-hidden="true" style={{ height: Math.max(3, day.count / maxActivity * 42) }} /><small>{day.label}</small></li>)}
+              </ul>
+            ) : (
+              <p className="hint" role="status">{rowsFailed ? "面试记录加载失败" : "正在加载面试记录…"}</p>
+            )}
+          </section>
+          <section className="card">
+            <h2>面试备考</h2>
+            <p className="hint">{prepareCount === null ? "按目标岗位梳理复习重点、练习面试题或制定备考计划。" : `已有 ${prepareCount} 个备考会话`}</p>
+            <Link href="/prepare" className="prepare-home-link">进入备考 <span aria-hidden="true">↗</span></Link>
+          </section>
+        </aside>
+      </div>
+
+      <section id="practice">
+        <div className="section-head">
+          <h2 className="section-title">模拟面试</h2>
+          <p className="hint">AI 面试官逐题提问。你用语音作答，结束后查看复盘。</p>
+        </div>
+        {!scenarios?.length && (
+          <p className="hint" role="status">{scenariosFailed ? "模拟场景加载失败" : scenarios ? "暂无可用的模拟面试场景" : "正在加载模拟场景…"}</p>
+        )}
+        <div className="sc-grid">
+          {scenarios?.map((sc) => (
+            <article className="card sc-card" key={sc.id}>
+              {sc.category && <div><span className="badge">{sc.category}</span></div>}
+              <h3 className="t">{sc.title}</h3>
+              <p className="desc">{sc.description}</p>
+              <div className="meta">{sc.difficulty} · {sc.question_count} 题 · 约 {sc.duration_min} 分钟</div>
+              <button className="ghost" onClick={() => startMock(sc)}>开始模拟</button>
+            </article>
+          ))}
+        </div>
       </section>
-
-      {/* 模拟面试 */}
-      <div className="section-head">
-        <h3 className="section-title">模拟面试</h3>
-        <p className="hint">
-          AI 面试官按场景题目逐题提问，你语音作答；结束后基于参考要点生成复盘报告。模拟模式不展示实时参考回答。
-        </p>
-      </div>
-      <div className="sc-grid">
-        {scenarios.length === 0 && <div className="hint">暂无可用的模拟面试场景</div>}
-        {scenarios.map((sc) => (
-          <div className="card sc-card" key={sc.id}>
-            <div><span className="badge">{sc.category}</span></div>
-            <div className="t">{sc.title}</div>
-            <div className="desc">{sc.description}</div>
-            <div className="meta">
-              {sc.difficulty} · {sc.question_count} 题 · 约 {sc.duration_min} 分钟
-            </div>
-            <button onClick={() => startMock(sc)}>开始模拟</button>
-          </div>
-        ))}
-      </div>
-
-      {/* 面试记录 */}
-      <div className="section-head">
-        <h3 className="section-title">面试记录</h3>
-      </div>
-      <div className="card" style={{ padding: 0 }}>
-        {rows.length === 0 && <div className="empty">还没有面试记录，点击上方按钮开始第一场</div>}
-        {rows.map((r) => (
-          <div className="list-item" key={r.id}>
-            <div>
-              <div className="t">
-                {r.title || "未命名面试"}{" "}
-                <span className={`badge ${r.status === "finished" ? "green" : "amber"}`} style={{ marginLeft: 6 }}>
-                  {r.status === "finished" ? "已结束" : "进行中"}
-                </span>
-              </div>
-              <div className="meta">
-                {new Date(r.started_at * 1000).toLocaleString("zh-CN")} · 时长 {fmt(r.duration_sec)} · {r.utterance_count} 段对话
-              </div>
-            </div>
-            <div style={{ display: "flex", gap: 8 }}>
-              {r.has_report && (
-                <button className="ghost" onClick={() => router.push(`/report/${r.id}`)}>查看复盘</button>
-              )}
-              {!r.has_report && r.status === "finished" && (
-                <button className="ghost" onClick={() => router.push(`/report/${r.id}`)}>生成复盘</button>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-      {liveStatus === "recording" && (
-        <p className="hint" style={{ marginTop: 14 }}>
-          注意：当前有一场进行中的面试，重新开始前请先在实时页结束它。
-        </p>
-      )}
     </div>
   );
 }
