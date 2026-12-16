@@ -209,6 +209,25 @@ public class AiGateway {
                 .build());
     }
 
+    /**
+     * 原生工具调用（全局智能体）：与 preparationModel 共用 chat role 配置与模型缓存，
+     * 失败抛 AiUnavailableException 由调用方按协议降级/兜底处理。
+     */
+    public dev.langchain4j.data.message.AiMessage chatWithTools(List<ChatMessage> messages,
+                                                                List<ToolSpecification> tools) {
+        ModelConfig config = configService.modelConfig(ModelRole.chat);
+        if (config.apiKey().isBlank()) {
+            throw new AiUnavailableException("未配置模型密钥");
+        }
+        OpenAiChatModel model = chatModel(config.baseUrl(), config.apiKey(), config.model(), false,
+                1800, 0.3);
+        return model.chat(ChatRequest.builder()
+                .messages(messages)
+                .toolSpecifications(tools)
+                .build())
+                .aiMessage();
+    }
+
     @FunctionalInterface
     public interface PreparationModel {
         ChatResponse chat(List<ChatMessage> messages, List<ToolSpecification> tools);
