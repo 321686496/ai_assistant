@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -51,6 +52,16 @@ public class InternalCareerController {
     @GetMapping("/stats")
     public ApiResponse<Map<String, Object>> stats() {
         return ApiResponse.ok(queryService.stats());
+    }
+
+    /**
+     * CareerInternalClient#applicationSummaries：全部申请摘要（get_application_status 工具的无 id 分支）。
+     * userId 显式命名以对齐 Feign 契约（对照用例按 RequestParam#value 比对参数名）。
+     */
+    @GetMapping("/application-summaries")
+    public ApiResponse<List<Map<String, Object>>> applicationSummaries(
+            @RequestParam(value = "userId", required = false) String userId) {
+        return ApiResponse.ok(queryService.applicationSummaries(requireUserId(userId)));
     }
 
     /**

@@ -7,6 +7,7 @@ import com.aiinterview.v2.career.entity.InterviewRound;
 import com.aiinterview.v2.career.entity.Offer;
 import com.aiinterview.v2.career.entity.Position;
 import com.aiinterview.v2.career.entity.Resume;
+import com.aiinterview.v2.career.entity.RoundStatus;
 import com.aiinterview.v2.career.repository.ApplicationRepository;
 import com.aiinterview.v2.career.repository.CompanyRepository;
 import com.aiinterview.v2.career.repository.InterviewRoundRepository;
@@ -19,6 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -125,6 +127,42 @@ public class CareerQueryService {
         payload.put("totalResumes", resumes.count());
         payload.put("totalRounds", rounds.countByDeletedFalse());
         payload.put("totalOffers", offers.countByDeletedFalse());
+        return payload;
+    }
+
+    /** 全部申请摘要（计划④智能体工具 get_application_status 不传 applicationId 时消费）：按 updatedAt 倒序。 */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> applicationSummaries(String userId) {
+        return applications.findByUserIdAndDeletedFalseOrderByUpdatedAtDesc(userId).stream()
+                .map(this::summaryPayload)
+                .toList();
+    }
+
+    /**
+     * 单条摘要：公司/职位名宽容取用（关联缺失为 null），nextRound 取最早（scheduledAt 升序）的 PLANNED 轮次。
+     * 键名与顺序即 CareerApplicationSummaryPayload 记录组件合同，不得漂移。
+     */
+    private Map<String, Object> summaryPayload(Application application) {
+        // 申请已按 userId 过滤，且创建时校验过公司/职位归属，此处按主键取用不会带出他人数据
+        Company company = application.getCompanyId() == null ? null
+                : companies.findById(application.getCompanyId()).orElse(null);
+        Position position = application.getPositionId() == null ? null
+                : positions.findById(application.getPositionId()).orElse(null);
+        List<InterviewRound> roundList = rounds
+                .findByApplicationIdAndDeletedFalseOrderByScheduledAtAsc(application.getId());
+        InterviewRound nextRound = roundList.stream()
+                .filter(round -> round.getStatus() == RoundStatus.PLANNED)
+                .findFirst()
+                .orElse(null);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("id", application.getId());
+        payload.put("status", application.getStatus().name());
+        payload.put("companyName", company == null ? null : company.getName());
+        payload.put("positionTitle", position == null ? null : position.getTitle());
+        payload.put("updatedAt", application.getUpdatedAt());
+        payload.put("roundCount", roundList.size());
+        payload.put("nextRoundType", nextRound == null ? null : nextRound.getRoundType());
+        payload.put("nextRoundScheduledAt", nextRound == null ? null : nextRound.getScheduledAt());
         return payload;
     }
 
