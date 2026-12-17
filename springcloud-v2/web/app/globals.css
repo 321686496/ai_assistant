@@ -704,3 +704,30 @@ audio { max-width: 100%; }
 .career-form-grid label { display: grid; gap: 4px; font-size: 0.82rem; color: var(--text-dim); font-weight: 600; }
 .career-form-grid label input, .career-form-grid label select, .career-form-grid label textarea { font-weight: 400; color: var(--text); }
 .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 14px 0; }
+
+/* ---------- 计划五：管道看板 ---------- */
+.kanban {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(196px, 1fr));
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 10px;
+  align-items: start;
+  margin-top: 16px;
+}
+.kanban-col {
+  background: var(--bg-hover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px;
+  display: grid;
+  gap: 8px;
+  min-height: 110px;
+}
+.kanban-col-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 0.86rem; }
+.kanban-card { padding: 10px 12px; display: grid; gap: 6px; }
+.kanban-card-company { display: block; color: var(--text-dim); font-size: 0.8rem; margin-top: 2px; }
+.kanban-actions { display: flex; flex-wrap: wrap; gap: 4px; border-top: 1px dashed var(--border); padding-top: 6px; }
+@media (max-width: 1200px) {
+  .kanban { grid-template-columns: repeat(7, 220px); }
+}
