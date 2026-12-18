@@ -2,14 +2,32 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { asRecord, authFetch, get, post } from "@/lib/api";
+import { asArray, asRecord, authFetch, get, post } from "@/lib/api";
 import { showToast } from "../../components/Toast";
 import { Shell } from "../../components/Shell";
+
+const SOURCE_TYPE_LABEL: Record<string, string> = {
+  BANK: "题库",
+  JD_DRIVEN: "JD 驱动",
+  RESUME_DRIVEN: "简历驱动",
+};
 
 interface Dimension {
   name: string;
   score: number;
   max: number;
+  comment: string;
+}
+
+interface ReportSource {
+  type: string;
+  count: number;
+  detail: string;
+}
+
+interface JdHit {
+  requirement: string;
+  hit: boolean;
   comment: string;
 }
 
@@ -19,6 +37,8 @@ interface ReportBody {
   improvements?: string[];
   errors?: { quote: string; problem: string; correction: string }[];
   ideal_answers?: { question: string; ideal_answer: string; kb_refs?: string[] }[];
+  sources?: string[];
+  jdHits?: JdHit[];
 }
 
 interface ReportData {
@@ -32,6 +52,9 @@ interface Detail {
   title: string;
   duration_sec: number;
   status: string;
+  applicationId: string;
+  roundId: string;
+  sources: ReportSource[];
 }
 
 function normalizeStatus(value: unknown): string {
@@ -65,10 +88,20 @@ function normalizeReport(raw: unknown): ReportData {
 function normalizeDetail(raw: unknown): Detail {
   const body = asRecord(raw);
   const interview = asRecord(body.interview ?? body);
+  const sources = asArray(body.sources)
+    .map((item) => ({
+      type: String(item.type ?? ""),
+      count: Number(item.count) || 0,
+      detail: String(item.detail ?? ""),
+    }))
+    .filter((item) => item.type || item.detail);
   return {
     title: String(interview.title ?? "面试复盘"),
     duration_sec: Number(interview.durationSec ?? interview.duration_sec ?? 0) || 0,
     status: String(interview.status ?? ""),
+    applicationId: String(interview.applicationId ?? ""),
+    roundId: String(interview.roundId ?? ""),
+    sources,
   };
 }
 
@@ -195,6 +228,43 @@ function ReportContent({ id }: { id: string }) {
             </div>
             <button className="ghost" onClick={regen} disabled={busy}>重新生成</button>
           </div>
+
+          {detail?.applicationId && (
+            <p className="hint" style={{ marginTop: 10 }}>
+              已关联求职申请：本场出题注入了职位 JD 考察点与简历风险点（可在求职管道回溯该申请）。
+            </p>
+          )}
+          {detail?.sources && detail.sources.length > 0 ? (
+            <div className="ai-chips" style={{ marginTop: 10 }}>
+              {detail.sources.map((item, i) => (
+                <span className="badge" key={i}>
+                  {SOURCE_TYPE_LABEL[item.type] ?? (item.type || "来源")}
+                  {item.count > 0 ? ` × ${item.count}` : ""}
+                  {item.detail ? ` · ${item.detail}` : ""}
+                </span>
+              ))}
+              <span className="hint">本次题目来源</span>
+            </div>
+          ) : r.sources && r.sources.length > 0 ? (
+            <div className="ai-chips" style={{ marginTop: 10 }}>
+              {r.sources.map((item, i) => <span className="badge" key={i}>{item}</span>)}
+              <span className="hint">本次题目来源</span>
+            </div>
+          ) : null}
+          {r.jdHits && r.jdHits.length > 0 && (
+            <div className="card" style={{ marginTop: 12, padding: 16 }}>
+              <div className="section-title" style={{ marginTop: 0 }}>对 JD 要求点的命中情况</div>
+              <ul className="ai-list">
+                {r.jdHits.map((item, i) => (
+                  <li key={i}>
+                    <span className={`badge ${item.hit ? "green" : "red"}`}>{item.hit ? "命中" : "未命中"}</span>
+                    {" "}{item.requirement}
+                    {item.comment && <div className="hint">{item.comment}</div>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <div className="grid-2" style={{ marginTop: 16 }}>
             <div className="card">

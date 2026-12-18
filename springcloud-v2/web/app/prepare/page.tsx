@@ -2,6 +2,15 @@
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { get, post, toEpochSeconds } from "@/lib/api";
+import {
+  APP_STATUS_LABEL,
+  ApplicationView,
+  CompanyView,
+  PositionView,
+  normalizeApplications,
+  normalizeCompanies,
+  normalizePositions,
+} from "@/lib/career";
 import { errText, fmtDate } from "@/lib/format";
 import { Shell } from "../components/Shell";
 
@@ -246,12 +255,59 @@ function PrepareContent() {
     void send(activeId, { requestId: createRequestId(), content });
   }
 
+  // ---- 求职申请绑定（计划五）：仅前端上下文，不改备考会话请求合同 ----
+  const [careerApps, setCareerApps] = useState<ApplicationView[]>([]);
+  const [careerCompanies, setCareerCompanies] = useState<CompanyView[]>([]);
+  const [careerPositions, setCareerPositions] = useState<PositionView[]>([]);
+  const [boundAppId, setBoundAppId] = useState("");
+
+  useEffect(() => {
+    try { setBoundAppId(window.localStorage.getItem("prepare-bound-application") ?? ""); } catch { /* ignore */ }
+    get<unknown>("/career/applications").then((raw) => setCareerApps(normalizeApplications(raw))).catch(() => {});
+    get<unknown>("/career/companies").then((raw) => setCareerCompanies(normalizeCompanies(raw))).catch(() => {});
+    get<unknown>("/career/positions").then((raw) => setCareerPositions(normalizePositions(raw))).catch(() => {});
+  }, []);
+
+  const careerCompanyNames = new Map(careerCompanies.map((c) => [c.id, c.name]));
+  const careerPositionTitles = new Map(careerPositions.map((p) => [p.id, p.title]));
+  const boundApp = careerApps.find((a) => a.id === boundAppId) ?? null;
+
+  function bindApplication(id: string) {
+    setBoundAppId(id);
+    try {
+      if (id) window.localStorage.setItem("prepare-bound-application", id);
+      else window.localStorage.removeItem("prepare-bound-application");
+    } catch { /* ignore */ }
+  }
+
   return (
     <main className="page prepare-page">
       <header className="prepare-intro page-heading">
         <h1>面试备考</h1>
         <p className="hint">围绕目标岗位追问考点、练习题目，或制定复习计划。</p>
       </header>
+      <section className="card" style={{ padding: 14, marginBottom: 16 }} aria-label="绑定求职申请">
+        <div className="toolbar" style={{ margin: 0 }}>
+          <label className="hint" style={{ display: "grid", gap: 4, minWidth: 300 }}>
+            绑定求职申请（备考上下文）
+            <select value={boundAppId} onChange={(e) => bindApplication(e.target.value)}>
+              <option value="">不绑定</option>
+              {careerApps.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {careerCompanyNames.get(a.companyId) || "未知公司"} · {careerPositionTitles.get(a.positionId) || "未知职位"}（{APP_STATUS_LABEL[a.status]}）
+                </option>
+              ))}
+            </select>
+          </label>
+          {boundApp && (
+            <span className="badge green">已绑定：{careerPositionTitles.get(boundApp.positionId) || "未知职位"}</span>
+          )}
+          <span style={{ flex: 1 }} />
+          {boundApp && (
+            <a className="ghost btn-sm" href={`/interview-prep?application=${encodeURIComponent(boundApp.id)}`}>去准备该申请的轮次 ↗</a>
+          )}
+        </div>
+      </section>
       <div className="prepare-layout">
         <aside className="card prepare-sidebar" aria-label="备考对话">
           <div className="prepare-sidebar-heading">

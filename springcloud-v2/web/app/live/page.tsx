@@ -42,6 +42,15 @@ function LiveContent() {
     return new URLSearchParams(window.location.search).get("scenario") || "";
   });
   const isMock = Boolean(scenarioId);
+  // 计划五：从面试准备页/智能体跳入时携带申请与轮次关联（start 命令可选字段）
+  const [linked] = useState(() => {
+    if (typeof window === "undefined") return { applicationId: "", roundId: "" };
+    const params = new URLSearchParams(window.location.search);
+    return {
+      applicationId: params.get("application") || "",
+      roundId: params.get("round") || "",
+    };
+  });
 
   // 模拟面试：补拉场景信息（直接刷新 URL 时 store 为空）
   useEffect(() => {
@@ -88,6 +97,8 @@ function LiveContent() {
           type: "start",
           title: isMock ? `模拟面试 · ${live.scenarioTitle || scenario?.title || ""} ${ts}` : `面试 ${ts}`,
           scenario_id: scenarioId || undefined,
+          application_id: linked.applicationId || undefined,
+          round_id: linked.roundId || undefined,
         });
       };
       ws.connect();
@@ -182,6 +193,10 @@ function LiveContent() {
         <div className="mock-banner">
           模拟面试「<b>{live.scenarioTitle || scenario?.title || ""}</b>」 · AI 面试官按题目逐题提问，你语音作答，答完点「下一题」
         </div>
+      )}
+
+      {linked.applicationId && (
+        <p className="hint">已关联求职申请的轮次：本场出题将注入该职位的 JD 考察点与简历风险点，报告会包含命中分析。</p>
       )}
 
       {live.error && <div className="err">{live.error}</div>}
