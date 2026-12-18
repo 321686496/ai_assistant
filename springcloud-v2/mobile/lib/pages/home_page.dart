@@ -9,6 +9,11 @@ import 'account_page.dart';
 import 'kb_page.dart';
 import 'live_page.dart';
 import 'report_page.dart';
+import 'assistant_page.dart';
+import 'offers_page.dart';
+import 'pipeline_page.dart';
+import 'practice_page.dart';
+import 'rounds_page.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -136,42 +141,122 @@ class InterviewTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final user = context.watch<AuthState>().user;
     return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(28),
+              decoration: BoxDecoration(
+                color: Theme.of(context).primaryColor.withOpacity(0.08),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(Icons.mic_none,
+                  size: 72, color: Theme.of(context).primaryColor),
+            ),
+            const SizedBox(height: 20),
+            const Text(
+              '开始面试后手机揣进口袋\n面试官说完，AI 流式给出参考回答',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.black54, fontSize: 14, height: 1.6),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              user == null
+                  ? ''
+                  : '剩余面试时长 ${user.quotaMinutes} 分钟 · 复盘 ${user.reportCredits} 次',
+              style: const TextStyle(color: Colors.black45, fontSize: 12),
+            ),
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              onPressed: () => _start(context),
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(context).primaryColor,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 36, vertical: 14),
+              ),
+              icon: const Icon(Icons.play_arrow),
+              label: const Text('开始实时面试', style: TextStyle(fontSize: 16)),
+            ),
+            const SizedBox(height: 28),
+            const _CareerEntryGrid(),
+            const SizedBox(height: 24),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 求职管道工具入口（计划六五个精简页）
+class _CareerEntryGrid extends StatelessWidget {
+  const _CareerEntryGrid();
+
+  static const List<Map<String, Object>> _entries = [
+    {'icon': Icons.view_kanban_outlined, 'label': '求职管道', 'route': 'pipeline'},
+    {'icon': Icons.event_note_outlined, 'label': '轮次日程', 'route': 'rounds'},
+    {'icon': Icons.card_giftcard_outlined, 'label': 'Offer', 'route': 'offers'},
+    {'icon': Icons.quiz_outlined, 'label': '刷题', 'route': 'practice'},
+    {'icon': Icons.smart_toy_outlined, 'label': '问 AI', 'route': 'assistant'},
+  ];
+
+  void _open(BuildContext context, String route) {
+    switch (route) {
+      case 'pipeline':
+        Navigator.of(context)
+            .push(MaterialPageRoute(builder: (_) => const PipelinePage()));
+        break;
+      case 'rounds':
+        Navigator.of(context)
+            .push(MaterialPageRoute(builder: (_) => const RoundsPage()));
+        break;
+      case 'offers':
+        Navigator.of(context)
+            .push(MaterialPageRoute(builder: (_) => const OffersPage()));
+        break;
+      case 'practice':
+        Navigator.of(context)
+            .push(MaterialPageRoute(builder: (_) => const PracticePage()));
+        break;
+      case 'assistant':
+        Navigator.of(context)
+            .push(MaterialPageRoute(builder: (_) => const AssistantPage()));
+        break;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 12,
+        alignment: WrapAlignment.center,
         children: [
-          Container(
-            padding: const EdgeInsets.all(28),
-            decoration: BoxDecoration(
-              color: Theme.of(context).primaryColor.withOpacity(0.08),
-              shape: BoxShape.circle,
+          for (final e in _entries)
+            InkWell(
+              onTap: () => _open(context, '${e['route']}'),
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                width: 96,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.grey.shade200),
+                ),
+                child: Column(
+                  children: [
+                    Icon(e['icon'] as IconData,
+                        size: 28, color: Theme.of(context).primaryColor),
+                    const SizedBox(height: 6),
+                    Text('${e['label']}',
+                        style: const TextStyle(fontSize: 12)),
+                  ],
+                ),
+              ),
             ),
-            child: Icon(Icons.mic_none,
-                size: 72, color: Theme.of(context).primaryColor),
-          ),
-          const SizedBox(height: 20),
-          const Text(
-            '开始面试后手机揣进口袋\n面试官说完，AI 流式给出参考回答',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.black54, fontSize: 14, height: 1.6),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            user == null
-                ? ''
-                : '剩余面试时长 ${user.quotaMinutes} 分钟 · 复盘 ${user.reportCredits} 次',
-            style: const TextStyle(color: Colors.black45, fontSize: 12),
-          ),
-          const SizedBox(height: 24),
-          FilledButton.icon(
-            onPressed: () => _start(context),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).primaryColor,
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 36, vertical: 14),
-            ),
-            icon: const Icon(Icons.play_arrow),
-            label: const Text('开始实时面试', style: TextStyle(fontSize: 16)),
-          ),
         ],
       ),
     );
