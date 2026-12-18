@@ -15,6 +15,7 @@ import { ThemeToggle } from "../components/Providers";
 import { showToast } from "../components/Toast";
 import AiConfigGroupsSection from "./AiConfigGroupsSection";
 import GlobalKbSection from "./GlobalKbSection";
+import QuestionsSection from "./QuestionsSection";
 
 interface Overview {
   userCount: number;
@@ -71,7 +72,7 @@ interface Plan {
   sort: number;
 }
 
-type SectionKey = "overview" | "users" | "plans" | "scenarios" | "config" | "ai" | "gkb";
+type SectionKey = "overview" | "users" | "plans" | "scenarios" | "config" | "ai" | "gkb" | "questions";
 
 const SECTIONS: { key: SectionKey; label: string; desc: string }[] = [
   { key: "overview", label: "平台概览", desc: "注册用户、面试场次、订单与收入总览" },
@@ -81,6 +82,7 @@ const SECTIONS: { key: SectionKey; label: string; desc: string }[] = [
   { key: "config", label: "系统配置", desc: "运行参数与系统级配置（存数据库）" },
   { key: "ai", label: "AI 配置", desc: "多组模型配置，启用一组全局生效" },
   { key: "gkb", label: "全局知识库", desc: "行业专业知识与面试官资料，全员检索" },
+  { key: "questions", label: "题库管理", desc: "刷题题库 CRUD、发布下架与统计" },
 ];
 
 function toEpoch(value: unknown): number {
@@ -224,6 +226,7 @@ export default function AdminPage() {
         {tab === "config" && <ConfigSection />}
         {tab === "ai" && <AiConfigGroupsSection />}
         {tab === "gkb" && <GlobalKbSection />}
+        {tab === "questions" && <QuestionsSection />}
       </main>
     </div>
   );
