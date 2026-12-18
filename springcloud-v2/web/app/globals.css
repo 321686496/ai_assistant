@@ -731,3 +731,87 @@ audio { max-width: 100%; }
 @media (max-width: 1200px) {
   .kanban { grid-template-columns: repeat(7, 220px); }
 }
+
+/* ---------------- 计划五：全局 AI 智能体悬浮入口 ---------------- */
+.assistant-fab {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--lime);
+  color: var(--forest);
+  font-weight: 800;
+  font-size: 0.95rem;
+  box-shadow: var(--shadow);
+  z-index: 60;
+}
+.assistant-fab:hover { background: var(--lime-hover); color: var(--forest); }
+.assistant-panel {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  width: min(420px, calc(100vw - 32px));
+  height: min(560px, calc(100dvh - 90px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  z-index: 60;
+}
+.assistant-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.assistant-messages {
+  flex: 1;
+  overflow-y: auto;
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  padding-right: 2px;
+}
+.assistant-msg {
+  background: var(--bg-hover);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 0.9rem;
+  max-width: 94%;
+  min-width: 0;
+}
+.assistant-msg.me { background: var(--accent-soft); margin-left: auto; }
+.assistant-copy { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+.assistant-tool {
+  margin-top: 8px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  padding: 8px;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.assistant-tool-head { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.assistant-tool-meta { font-size: 0.75rem; color: var(--text-faint); }
+.assistant-tool-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.assistant-tool .hint { margin: 0; overflow-wrap: anywhere; }
+.assistant-error { margin: 0; color: var(--red); font-size: 0.85rem; overflow-wrap: anywhere; }
+.assistant-ok { margin: 0; color: var(--green); font-size: 0.85rem; font-weight: 600; }
+.assistant-pending {
+  border: 1px solid var(--amber);
+  border-radius: 8px;
+  padding: 8px;
+  display: grid;
+  gap: 6px;
+  background: var(--bg-soft);
+}
+.assistant-pending-title { margin: 0; color: var(--amber); font-size: 0.82rem; font-weight: 600; }
+.assistant-preview, .assistant-confirm-result { display: grid; gap: 4px; min-width: 0; }
+.assistant-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.assistant-input textarea { resize: none; }
+.assistant-input button { padding: 10px 14px; }

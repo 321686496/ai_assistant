@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { AuthProvider } from "@/lib/auth";
+import AssistantDock from "./AssistantDock";
 import { ToastHost } from "./Toast";
 
 function ScrollToTop() {
@@ -41,6 +42,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <AuthProvider>
       <ScrollToTop />
       {children}
+      <AssistantDock />
       <ToastHost />
     </AuthProvider>
   );
