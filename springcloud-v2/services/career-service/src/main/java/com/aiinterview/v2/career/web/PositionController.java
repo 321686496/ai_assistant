@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -57,5 +58,13 @@ public class PositionController {
         return ApiResponse.ok(Map.of("ok", true));
     }
 
-    // POST /{id}/analyze 在 Task 11 追加（依赖 CareerAiGateway）
+    /**
+     * JD 分析（计划一 Task 11 定义、原实现遗漏，由计划五职位页消费）：
+     * AI 失败仍 HTTP 200 返回 generated=false + error，可凭 requestId 重试。
+     */
+    @PostMapping("/{id}/analyze")
+    public ApiResponse<Map<String, Object>> analyze(@PathVariable String id,
+                                                    @RequestParam(value = "requestId", required = false) String requestId) {
+        return ApiResponse.ok(positionService.analyze(UserContext.requireUserId(), id, requestId));
+    }
 }

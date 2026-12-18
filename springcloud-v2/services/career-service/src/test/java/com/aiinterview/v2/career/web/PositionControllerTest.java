@@ -76,4 +76,39 @@ class PositionControllerTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error.code").value("POSITION_NOT_FOUND"));
     }
+
+    @Test
+    void analyze成功返回合同三键() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("generated", true);
+        body.put("analysis", mapper.createObjectNode().put("positionTitle", "Java 后端"));
+        body.put("error", null);
+        when(positionService.analyze(eq(USER_ID), eq("p-1"), eq("rid-1"))).thenReturn(body);
+
+        mockMvc.perform(post("/api/v2/career/positions/p-1/analyze")
+                        .param("requestId", "rid-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.generated").value(true))
+                .andExpect(jsonPath("$.data.analysis.positionTitle").value("Java 后端"))
+                .andExpect(jsonPath("$.data.error").doesNotExist());
+    }
+
+    @Test
+    void analyzeAI失败仍返回200与error() throws Exception {
+        java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("generated", false);
+        body.put("analysis", null);
+        body.put("error", "AI 服务暂不可用，可稍后重试");
+        when(positionService.analyze(eq(USER_ID), eq("p-1"), eq("rid-2"))).thenReturn(body);
+
+        mockMvc.perform(post("/api/v2/career/positions/p-1/analyze")
+                        .param("requestId", "rid-2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.generated").value(false))
+                .andExpect(jsonPath("$.data.analysis").doesNotExist())
+                .andExpect(jsonPath("$.data.error").value("AI 服务暂不可用，可稍后重试"));
+    }
 }
