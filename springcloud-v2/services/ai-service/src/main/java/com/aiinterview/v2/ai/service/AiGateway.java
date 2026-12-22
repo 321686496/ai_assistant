@@ -203,10 +203,16 @@ public class AiGateway {
         }
         OpenAiChatModel model = chatModel(config.baseUrl(), config.apiKey(), config.model(), false,
                 1800, 0.3);
-        return (messages, tools) -> model.chat(ChatRequest.builder()
-                .messages(messages)
-                .toolSpecifications(tools)
-                .build());
+        return (messages, tools) -> {
+            try {
+                return model.chat(ChatRequest.builder()
+                        .messages(messages)
+                        .toolSpecifications(tools)
+                        .build());
+            } catch (Exception e) {
+                throw new AiUnavailableException("模型调用失败：" + e.getMessage(), e);
+            }
+        };
     }
 
     /**
@@ -221,11 +227,15 @@ public class AiGateway {
         }
         OpenAiChatModel model = chatModel(config.baseUrl(), config.apiKey(), config.model(), false,
                 1800, 0.3);
-        return model.chat(ChatRequest.builder()
-                .messages(messages)
-                .toolSpecifications(tools)
-                .build())
-                .aiMessage();
+        try {
+            return model.chat(ChatRequest.builder()
+                    .messages(messages)
+                    .toolSpecifications(tools)
+                    .build())
+                    .aiMessage();
+        } catch (Exception e) {
+            throw new AiUnavailableException("模型调用失败：" + e.getMessage(), e);
+        }
     }
 
     @FunctionalInterface
@@ -238,11 +248,21 @@ public class AiGateway {
     private String chat(String baseUrl, String apiKey, String model, String system, String user,
                         boolean jsonMode, int maxTokens, double temperature) {
         try {
-            return chatOnce(baseUrl, apiKey, model, system, user, jsonMode, maxTokens, temperature);
+            String content = chatOnce(baseUrl, apiKey, model, system, user, jsonMode, maxTokens, temperature);
+            // 兼容网关：json_object 模式下偶发返回空内容或被截断的非 JSON 文本（不抛异常），
+            // 此时去掉 response_format 重试一次，由提示词约束 JSON 输出。
+            if (jsonMode && JsonExtract.extract(content) == null) {
+                return chatOnce(baseUrl, apiKey, model, system, user, false, maxTokens, temperature);
+            }
+            return content;
         } catch (Exception e) {
             // 部分兼容网关不支持 response_format，去掉后重试一次
             if (jsonMode) {
-                return chatOnce(baseUrl, apiKey, model, system, user, false, maxTokens, temperature);
+                try {
+                    return chatOnce(baseUrl, apiKey, model, system, user, false, maxTokens, temperature);
+                } catch (Exception retry) {
+                    throw new AiUnavailableException("模型调用失败：" + retry.getMessage(), retry);
+                }
             }
             throw new AiUnavailableException("模型调用失败：" + e.getMessage(), e);
         }

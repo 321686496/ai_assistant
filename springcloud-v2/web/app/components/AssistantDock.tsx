@@ -41,11 +41,15 @@ const ROUND_STATUS_LABEL: Record<string, string> = {
 /** 执行成功后的后续跳转入口（按定稿字段适配：generate_briefing 读 args.applicationId） */
 const TOOL_TARGET: Record<
   string,
-  { href: (args: Record<string, unknown>) => string; label: string }
+  { href: (args: Record<string, unknown>, summary?: string) => string; label: string }
 > = {
   generate_question_set: {
-    href: (args) => {
-      const sessionId = typeof args.sessionId === "string" ? args.sessionId : "";
+    href: (args, summary) => {
+      // 后端 recordCall 只透出 arguments 与 summary；sessionId 由工具拼在 summary 的
+      // "已生成 N 道题并创建刷题会话（sessionId=xxx）" 中，arguments 里没有该字段。
+      const fromArgs = typeof args.sessionId === "string" ? args.sessionId : "";
+      const fromSummary = /sessionId=([0-9a-fA-F-]{36})/.exec(summary || "")?.[1] ?? "";
+      const sessionId = fromArgs || fromSummary;
       return `/practice${sessionId ? `?session=${encodeURIComponent(sessionId)}` : ""}`;
     },
     label: "去刷题",
@@ -205,7 +209,7 @@ function ToolCallCard({
           <button
             type="button"
             className="ghost btn-sm"
-            onClick={() => onJump(target.href(call.arguments))}
+            onClick={() => onJump(target.href(call.arguments, call.summary))}
           >
             {target.label}
           </button>

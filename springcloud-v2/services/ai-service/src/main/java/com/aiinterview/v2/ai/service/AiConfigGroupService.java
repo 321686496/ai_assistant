@@ -205,7 +205,8 @@ public class AiConfigGroupService {
                     .apiKey(config.apiKey())
                     .modelName(config.model())
                     .temperature(0.0)
-                    .maxTokens(16)
+                    // 推理模型思考过程会占用输出 token，16 太小容易返回空内容导致试连通误报
+                    .maxTokens(128)
                     .timeout(java.time.Duration.ofSeconds(20))
                     .build();
             String reply = probe.chat("ping");

@@ -39,8 +39,10 @@ public class AnswerFeedbackAgent {
             return failure("EMPTY_INPUT", "用户作答不能为空");
         }
         try {
+            // 推理模型（如 glm-5.3-flash）思考过程会占用大量输出 token，且批改需输出 7 个字段
+            // （含逐点对照 Markdown 与 keyPoints），1200 容易截断导致 JSON 大括号不闭合。留足预算。
             String content = gateway.chat(SYSTEM_PROMPT,
-                    buildUserMessage(question, questionType, userAnswer, referenceAnswer), true, 1200, 0.3, null);
+                    buildUserMessage(question, questionType, userAnswer, referenceAnswer), true, 3000, 0.3, null);
             String json = JsonExtract.extract(content);
             if (json == null) {
                 return failure("AI_PARSE_FAILED", "模型未返回有效 JSON");
