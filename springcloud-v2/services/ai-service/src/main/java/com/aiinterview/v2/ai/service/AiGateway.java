@@ -10,10 +10,13 @@ import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.PartialThinking;
+import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.model.openai.OpenAiEmbeddingModel;
+import dev.langchain4j.model.openai.OpenAiStreamingChatModel;
 import dev.langchain4j.model.output.Response;
 import dev.langchain4j.data.embedding.Embedding;
 import org.slf4j.Logger;
@@ -30,7 +33,12 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 
 /**
  * 基于 LangChain4j 的模型调用网关（OpenAI 协议兼容），并在未配置密钥/调用失败时提供可用的降级策略。
@@ -56,8 +64,9 @@ public class AiGateway {
     private final AiConfigGroupService configService;
     private final AiProperties properties;
     private final ObjectMapper mapper = new ObjectMapper();
-    /** 按 baseUrl|apiKey|model|responseFormat|temperature|maxTokens 缓存 LangChain4j 模型实例 */
+    /** 按 baseUrl|apiKey|model|maxTokens|temperature 缓存 LangChain4j 模型实例 */
     private final ConcurrentHashMap<String, OpenAiChatModel> chatModels = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, OpenAiStreamingChatModel> streamingChatModels = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, OpenAiEmbeddingModel> embeddingModels = new ConcurrentHashMap<>();
 
     public AiGateway(AiConfigGroupService configService, AiProperties properties) {
@@ -201,7 +210,7 @@ public class AiGateway {
         if (config.apiKey().isBlank()) {
             throw new AiUnavailableException("未配置模型密钥");
         }
-        OpenAiChatModel model = chatModel(config.baseUrl(), config.apiKey(), config.model(), false,
+        OpenAiChatModel model = chatModel(config.baseUrl(), config.apiKey(), config.model(),
                 1800, 0.3);
         return (messages, tools) -> {
             try {
@@ -225,7 +234,7 @@ public class AiGateway {
         if (config.apiKey().isBlank()) {
             throw new AiUnavailableException("未配置模型密钥");
         }
-        OpenAiChatModel model = chatModel(config.baseUrl(), config.apiKey(), config.model(), false,
+        OpenAiChatModel model = chatModel(config.baseUrl(), config.apiKey(), config.model(),
                 1800, 0.3);
         try {
             return model.chat(ChatRequest.builder()
@@ -238,6 +247,98 @@ public class AiGateway {
         }
     }
 
+    /**
+     * 流式原生工具调用（全局智能体放大对话）：文本增量走 onDelta，推理模型的思考增量走 onThinking；
+     * 返回值与 chatWithTools 一致（最终 AiMessage，可能携带工具调用请求）。
+     */
+    public dev.langchain4j.data.message.AiMessage chatWithToolsStream(List<ChatMessage> messages,
+                                                                      List<ToolSpecification> tools,
+                                                                      Consumer<String> onDelta,
+                                                                      Consumer<String> onThinking) {
+        ModelConfig config = configService.modelConfig(ModelRole.chat);
+        if (config.apiKey().isBlank()) {
+            throw new AiUnavailableException("未配置模型密钥");
+        }
+        OpenAiStreamingChatModel model = streamingChatModel(config.baseUrl(), config.apiKey(),
+                config.model(), 1800, 0.3);
+        ChatResponse response = streamChat(model, ChatRequest.builder()
+                .messages(messages)
+                .toolSpecifications(tools)
+                .build(), onDelta, onThinking);
+        return response == null || response.aiMessage() == null ? null : response.aiMessage();
+    }
+
+    /**
+     * 流式通用对话（提示词协议降级链路使用）：增量文本走 onDelta，思考增量走 onThinking，返回完整文本。
+     */
+    public String chatStream(String system, String user, int maxTokens, double temperature, String model,
+                             Consumer<String> onDelta, Consumer<String> onThinking) {
+        boolean hasModelOverride = model != null && !model.isBlank();
+        ModelConfig config = hasModelOverride ? configService.sharedChatConfig() : configService.modelConfig(ModelRole.chat);
+        if (config.apiKey().isBlank()) {
+            throw new AiUnavailableException("未配置模型密钥");
+        }
+        OpenAiStreamingChatModel streamingModel = streamingChatModel(config.baseUrl(), config.apiKey(),
+                hasModelOverride ? model : config.model(), maxTokens, temperature);
+        ChatResponse response = streamChat(streamingModel, ChatRequest.builder()
+                .messages(List.of(
+                        SystemMessage.from(system == null ? "" : system),
+                        UserMessage.from(user == null ? "" : user)))
+                .build(), onDelta, onThinking);
+        String content = response == null || response.aiMessage() == null ? null : response.aiMessage().text();
+        return content == null ? "" : content;
+    }
+
+    /** 发起一次流式对话并等待结束；增量回调来自 HTTP 客户端线程，最终结果通过 CompletableFuture 交回调用线程。 */
+    private ChatResponse streamChat(OpenAiStreamingChatModel model, ChatRequest request,
+                                    Consumer<String> onDelta, Consumer<String> onThinking) {
+        CompletableFuture<ChatResponse> future = new CompletableFuture<>();
+        try {
+            model.chat(request, new StreamingChatResponseHandler() {
+                @Override
+                public void onPartialResponse(String partialResponse) {
+                    if (partialResponse != null && !partialResponse.isEmpty() && onDelta != null) {
+                        onDelta.accept(partialResponse);
+                    }
+                }
+
+                @Override
+                public void onPartialThinking(PartialThinking partialThinking) {
+                    if (partialThinking != null && partialThinking.text() != null
+                            && !partialThinking.text().isEmpty() && onThinking != null) {
+                        onThinking.accept(partialThinking.text());
+                    }
+                }
+
+                @Override
+                public void onCompleteResponse(ChatResponse response) {
+                    future.complete(response);
+                }
+
+                @Override
+                public void onError(Throwable error) {
+                    future.completeExceptionally(error);
+                }
+            });
+        } catch (Exception e) {
+            throw new AiUnavailableException("模型调用失败：" + e.getMessage(), e);
+        }
+        long timeoutMs = (properties.timeout() == null ? 60_000L : properties.timeout().toMillis()) + 15_000L;
+        try {
+            return future.get(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            future.cancel(true);
+            throw new AiUnavailableException("模型流式调用超时");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            future.cancel(true);
+            throw new AiUnavailableException("模型流式调用被中断");
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            throw new AiUnavailableException("模型调用失败：" + cause.getMessage(), cause);
+        }
+    }
+
     @FunctionalInterface
     public interface PreparationModel {
         ChatResponse chat(List<ChatMessage> messages, List<ToolSpecification> tools);
@@ -247,40 +348,38 @@ public class AiGateway {
 
     private String chat(String baseUrl, String apiKey, String model, String system, String user,
                         boolean jsonMode, int maxTokens, double temperature) {
+        String content = chatOnce(baseUrl, apiKey, model, system, user, maxTokens, temperature);
+        // 推理模型偶发返回空内容或被截断的非 JSON 文本（不抛异常），重试一次由提示词约束 JSON 输出。
+        if (jsonMode && JsonExtract.extract(content) == null) {
+            return chatOnce(baseUrl, apiKey, model, system, user, maxTokens, temperature);
+        }
+        return content;
+    }
+
+    private String chatOnce(String baseUrl, String apiKey, String model, String system, String user,
+                            int maxTokens, double temperature) {
+        OpenAiChatModel chatModel = chatModel(baseUrl, apiKey, model, maxTokens, temperature);
         try {
-            String content = chatOnce(baseUrl, apiKey, model, system, user, jsonMode, maxTokens, temperature);
-            // 兼容网关：json_object 模式下偶发返回空内容或被截断的非 JSON 文本（不抛异常），
-            // 此时去掉 response_format 重试一次，由提示词约束 JSON 输出。
-            if (jsonMode && JsonExtract.extract(content) == null) {
-                return chatOnce(baseUrl, apiKey, model, system, user, false, maxTokens, temperature);
-            }
-            return content;
+            String content = chatModel.chat(List.of(
+                            SystemMessage.from(system == null ? "" : system),
+                            UserMessage.from(user == null ? "" : user)))
+                    .aiMessage().text();
+            return content == null ? "" : content;
         } catch (Exception e) {
-            // 部分兼容网关不支持 response_format，去掉后重试一次
-            if (jsonMode) {
-                try {
-                    return chatOnce(baseUrl, apiKey, model, system, user, false, maxTokens, temperature);
-                } catch (Exception retry) {
-                    throw new AiUnavailableException("模型调用失败：" + retry.getMessage(), retry);
-                }
-            }
             throw new AiUnavailableException("模型调用失败：" + e.getMessage(), e);
         }
     }
 
-    private String chatOnce(String baseUrl, String apiKey, String model, String system, String user,
-                            boolean jsonMode, int maxTokens, double temperature) {
-        OpenAiChatModel chatModel = chatModel(baseUrl, apiKey, model, jsonMode, maxTokens, temperature);
-        String content = chatModel.chat(List.of(
-                        SystemMessage.from(system == null ? "" : system),
-                        UserMessage.from(user == null ? "" : user)))
-                .aiMessage().text();
-        return content == null ? "" : content;
-    }
-
-    private OpenAiChatModel chatModel(String baseUrl, String apiKey, String model, boolean jsonMode,
+    /**
+     * 统一不设置 response_format=json_object：
+     * 部分 OpenAI 兼容网关 + 推理模型（如 hapiopen.cc / glm-5.3-flash）在该模式下会超时、
+     * 返回空内容或输出非 JSON，导致批改/生题等需要结构化输出的功能整体失败。
+     * 所有 JSON 提示词均已明确要求「只输出一个 JSON 对象」，配合 JsonExtract 提取即可，
+     * 普通文本模式已被实测能稳定产出合法 JSON。
+     */
+    private OpenAiChatModel chatModel(String baseUrl, String apiKey, String model,
                                       int maxTokens, double temperature) {
-        String key = normalize(baseUrl) + "|" + apiKey + "|" + model + "|" + jsonMode + "|"
+        String key = normalize(baseUrl) + "|" + apiKey + "|" + model + "|"
                 + maxTokens + "|" + temperature;
         return chatModels.computeIfAbsent(key, ignored -> OpenAiChatModel.builder()
                 .baseUrl(normalize(baseUrl))
@@ -288,7 +387,21 @@ public class AiGateway {
                 .modelName(model)
                 .temperature(temperature)
                 .maxTokens(maxTokens)
-                .responseFormat(jsonMode ? "json_object" : "text")
+                .returnThinking(true)
+                .timeout(properties.timeout())
+                .build());
+    }
+
+    private OpenAiStreamingChatModel streamingChatModel(String baseUrl, String apiKey, String model,
+                                                        int maxTokens, double temperature) {
+        String key = normalize(baseUrl) + "|" + apiKey + "|" + model + "|" + maxTokens + "|" + temperature;
+        return streamingChatModels.computeIfAbsent(key, ignored -> OpenAiStreamingChatModel.builder()
+                .baseUrl(normalize(baseUrl))
+                .apiKey(apiKey)
+                .modelName(model)
+                .temperature(temperature)
+                .maxTokens(maxTokens)
+                .returnThinking(true)
                 .timeout(properties.timeout())
                 .build());
     }

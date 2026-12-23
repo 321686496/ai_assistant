@@ -1,14 +1,15 @@
 "use client";
 
 /**
- * 全局智能体的共享展示组件：工具卡片、确认卡片、消息项、输入框、思考态、空状态。
+ * 全局智能体的共享展示组件：思考过程、参考资料、工具分组、消息项、输入框、空状态。
  * 悬浮窗（dock）与放大对话（full）复用同一套组件，只通过 variant 切换版式。
  */
-import { useEffect, useRef, type KeyboardEvent } from "react";
+import { memo, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { APP_STATUS_LABEL, isAppStatus, isoTime } from "@/lib/career";
 import {
   ActionConfirmView,
   AssistantMessage,
+  AssistantReference,
   AssistantToolCall,
   MockInterviewPreview,
   TOOL_LABEL,
@@ -51,6 +52,11 @@ const TOOL_TARGET: Record<
   },
 };
 
+const THINK_ICON = "M9 18h6M10 21h4M12 3a6.5 6.5 0 0 0-3.7 11.8c.7.5 1.2 1.4 1.2 2.2h5c0-.8.5-1.7 1.2-2.2A6.5 6.5 0 0 0 12 3Z";
+const CHEVRON_ICON = "M6 9l6 6 6-6";
+const TOOL_ICON = "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-2.4 2.6-2.6Z";
+const DOC_ICON = "M6 3h9l4 4v14H6zM9 12h6M9 16h6M9 8h3";
+
 function textOf(value: unknown): string {
   if (value === null || value === undefined) return "";
   const text = String(value);
@@ -59,6 +65,11 @@ function textOf(value: unknown): string {
 
 function appStatusLabel(status: string): string {
   return isAppStatus(status) ? APP_STATUS_LABEL[status] : status;
+}
+
+function formatDuration(ms: number): string {
+  const seconds = ms / 1000;
+  return seconds < 10 ? `${seconds.toFixed(1)} 秒` : `${Math.round(seconds)} 秒`;
 }
 
 /** 放大形态空状态里的推荐问法（点击直接发送） */
@@ -233,45 +244,379 @@ export function ToolCallCard({
   );
 }
 
-export interface MessageItemProps {
-  message: AssistantMessage;
-  variant: "dock" | "full";
-  confirmingActionId: string;
-  confirmResults: Record<string, ActionConfirmView>;
-  onConfirm: (actionId: string, toolName: string) => void;
-  onJump: (href: string) => void;
+/** 流式生成中的实时信息：开始时间（用于计时）与当前正在执行的工具 */
+export interface MessageLiveState {
+  startedAt: number;
+  runningName: string | null;
 }
 
-export function MessageItem({
-  message,
+function useElapsed(startedAt: number, active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 200);
+    return () => window.clearInterval(timer);
+  }, [active, startedAt]);
+  return active ? Math.max(0, now - startedAt) : 0;
+}
+
+/**
+ * 思考过程：流式时展示实时计时与已生成的推理内容（正文开始后自动收起），
+ * 历史消息展示落库的推理内容与工具步骤；无推理内容且无工具时整个区块不渲染。
+ */
+function ThinkingBlock({
+  thinking,
+  calls,
+  live,
+  hasContent,
+  variant,
+}: {
+  thinking: string;
+  calls: AssistantToolCall[];
+  live?: MessageLiveState;
+  hasContent: boolean;
+  variant: "dock" | "full";
+}) {
+  const elapsed = useElapsed(live?.startedAt ?? 0, Boolean(live));
+  const [manual, setManual] = useState<boolean | null>(null);
+  const trimmed = thinking.trim();
+  const hasThinking = trimmed.length > 0;
+  const hasSteps = calls.length > 0;
+  if (!live && !hasThinking && !hasSteps) return null;
+
+  const waiting = Boolean(live) && !hasContent;
+  // 生成中默认展开思考过程；正文开始输出后自动收起（用户手动切换后以手动为准）
+  const open = manual ?? waiting;
+
+  const totalMs = live ? elapsed : calls.reduce((sum, call) => sum + (call.durationMs || 0), 0);
+  let label: string;
+  if (live) {
+    label = hasThinking
+      ? hasContent
+        ? "已深度思考"
+        : "正在深度思考"
+      : hasContent
+        ? "已思考"
+        : "正在思考";
+  } else {
+    label = hasThinking ? "已深度思考" : "思考过程";
+  }
+  const metaParts: string[] = [];
+  if (totalMs >= 100) metaParts.push(`用时 ${formatDuration(totalMs)}`);
+  if (!live && hasSteps) metaParts.push(`${calls.length} 个工具`);
+
+  return (
+    <div
+      className={`assistant-think${open ? " is-open" : ""}${waiting ? " is-live" : ""} assistant-think-${variant}`}
+    >
+      <button
+        type="button"
+        className="assistant-think-head"
+        aria-expanded={open}
+        onClick={() => setManual(!open)}
+      >
+        {waiting ? (
+          <span className="assistant-thinking-dots" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+        ) : (
+          <svg
+            className="assistant-think-icon"
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d={THINK_ICON} />
+          </svg>
+        )}
+        <span className="assistant-think-label">{label}</span>
+        {metaParts.length > 0 && (
+          <span className="assistant-think-meta">{metaParts.join(" · ")}</span>
+        )}
+        <svg
+          className="assistant-think-chevron"
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d={CHEVRON_ICON} />
+        </svg>
+      </button>
+      {open && (
+        <div className="assistant-think-body">
+          {hasThinking && <p className="assistant-think-text">{trimmed}</p>}
+          {hasSteps && (
+            <ol className="assistant-steps">
+              {calls.map((call) => (
+                <li key={call.seq} className={call.ok ? "" : "is-fail"}>
+                  <span className="assistant-step-dot" aria-hidden="true">
+                    {call.ok ? "✓" : "!"}
+                  </span>
+                  <span className="assistant-step-name">{TOOL_LABEL[call.name] ?? call.name}</span>
+                  {call.durationMs > 0 && (
+                    <span className="assistant-step-meta">{formatDuration(call.durationMs)}</span>
+                  )}
+                </li>
+              ))}
+              {live?.runningName && (
+                <li className="is-running">
+                  <span className="assistant-step-dot assistant-step-spin" aria-hidden="true" />
+                  <span className="assistant-step-name">
+                    正在调用 {TOOL_LABEL[live.runningName] ?? live.runningName}
+                  </span>
+                </li>
+              )}
+              {(hasContent || !live) && (
+                <li className="is-done">
+                  <span className="assistant-step-dot" aria-hidden="true">
+                    ✓
+                  </span>
+                  <span className="assistant-step-name">整理并生成回答</span>
+                </li>
+              )}
+            </ol>
+          )}
+          {waiting && !hasThinking && !hasSteps && (
+            <p className="assistant-think-wait">正在理解你的问题，请稍候…</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 合并所有工具调用携带的知识库参考资料并去重 */
+function collectReferences(calls: AssistantToolCall[]): AssistantReference[] {
+  const seen = new Set<string>();
+  const list: AssistantReference[] = [];
+  for (const call of calls) {
+    for (const ref of call.references) {
+      const key = `${ref.documentId || ref.title}|${ref.heading}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push(ref);
+      if (list.length >= 8) return list;
+    }
+  }
+  return list;
+}
+
+function ReferencesBlock({
+  references,
+  variant,
+}: {
+  references: AssistantReference[];
+  variant: "dock" | "full";
+}) {
+  if (!references.length) return null;
+  return (
+    <div className={`assistant-refs assistant-refs-${variant}`}>
+      <p className="assistant-refs-title">
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d={DOC_ICON} />
+        </svg>
+        参考内容
+        <span>· {references.length}</span>
+      </p>
+      <div className="assistant-ref-list">
+        {references.map((ref, index) => (
+          <div key={`${ref.documentId || ref.title}-${index}`} className="assistant-ref">
+            <div className="assistant-ref-head">
+              <span className="assistant-ref-index">{index + 1}</span>
+              <strong className="assistant-ref-name">{ref.title || "未命名资料"}</strong>
+              {ref.score > 0 && (
+                <span className="assistant-ref-score">{Math.round(ref.score * 100)}%</span>
+              )}
+            </div>
+            {ref.heading && <span className="assistant-ref-heading">{ref.heading}</span>}
+            {ref.snippet && <p className="assistant-ref-snippet">{ref.snippet}</p>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 工具使用区：待确认动作卡片始终直接展示（确认入口不能被折叠隐藏）；
+ * 其余工具调用收进「已使用工具」折叠组，生成中或带后续跳转动作时默认展开。
+ */
+function ToolGroup({
+  calls,
+  runningName,
+  live,
   variant,
   confirmingActionId,
   confirmResults,
   onConfirm,
   onJump,
-}: MessageItemProps) {
-  const calls = toolCallsOf(message);
-  const toolCards = calls.map((call) => (
+}: {
+  calls: AssistantToolCall[];
+  runningName: string | null;
+  live: boolean;
+  variant: "dock" | "full";
+  confirmingActionId: string;
+  confirmResults: Record<string, ActionConfirmView>;
+  onConfirm: (actionId: string, toolName: string) => void;
+  onJump: (href: string) => void;
+}) {
+  const pending = calls.filter((call) => call.pendingActionId);
+  const others = calls.filter((call) => !call.pendingActionId);
+  const hasAction = others.some((call) => TOOL_TARGET[call.name]);
+  const [open, setOpen] = useState<boolean>(() => live || hasAction);
+  const showGroup = others.length > 0 || Boolean(runningName);
+  const renderCard = (call: AssistantToolCall) => (
     <ToolCallCard
-      key={`${message.id}-${call.seq}`}
+      key={`${call.seq}-${call.name}`}
       call={call}
       confirming={confirmingActionId === call.pendingActionId}
       result={call.pendingActionId ? confirmResults[call.pendingActionId] : undefined}
       onConfirm={onConfirm}
       onJump={onJump}
     />
-  ));
+  );
+  return (
+    <>
+      {pending.map(renderCard)}
+      {showGroup && (
+        <div
+          className={`assistant-tool-group assistant-tool-group-${variant}${open ? " is-open" : ""}`}
+        >
+          <button
+            type="button"
+            className="assistant-tool-toggle"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {runningName ? (
+              <span className="assistant-send-spin" aria-hidden="true" />
+            ) : (
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d={TOOL_ICON} />
+              </svg>
+            )}
+            <span className="assistant-tool-toggle-text">
+              {runningName
+                ? `正在使用工具：${TOOL_LABEL[runningName] ?? runningName}`
+                : `已使用工具 · ${others.length}`}
+            </span>
+            <svg
+              className="assistant-think-chevron"
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d={CHEVRON_ICON} />
+            </svg>
+          </button>
+          {open && <div className="assistant-tool-list">{others.map(renderCard)}</div>}
+        </div>
+      )}
+    </>
+  );
+}
+
+export interface MessageItemProps {
+  message: AssistantMessage;
+  variant: "dock" | "full";
+  /** 流式生成中的临时消息才有值 */
+  live?: MessageLiveState;
+  confirmingActionId: string;
+  confirmResults: Record<string, ActionConfirmView>;
+  onConfirm: (actionId: string, toolName: string) => void;
+  onJump: (href: string) => void;
+}
+
+export const MessageItem = memo(function MessageItem({
+  message,
+  variant,
+  live,
+  confirmingActionId,
+  confirmResults,
+  onConfirm,
+  onJump,
+}: MessageItemProps) {
+  const calls = toolCallsOf(message);
+  const thinking = message.toolCalls?.thinking ?? "";
+  const references = collectReferences(calls);
+  const hasContent = message.content.trim().length > 0;
+  const isLive = Boolean(live);
+  const runningName = live?.runningName ?? null;
 
   if (variant === "dock") {
     return (
-      <div className={`assistant-msg${message.role === "user" ? " me" : ""}`}>
+      <div
+        className={`assistant-msg${message.role === "user" ? " me" : ""}${isLive ? " is-live" : ""}`}
+      >
+        {message.role === "assistant" && (
+          <ThinkingBlock
+            thinking={thinking}
+            calls={calls}
+            live={live}
+            hasContent={hasContent}
+            variant="dock"
+          />
+        )}
         {message.content &&
           (message.role === "user" ? (
             <p className="assistant-copy">{message.content}</p>
           ) : (
             <RichText content={message.content} />
           ))}
-        {toolCards}
+        {message.role === "assistant" && <ReferencesBlock references={references} variant="dock" />}
+        {message.role === "assistant" && (
+          <ToolGroup
+            calls={calls}
+            runningName={runningName}
+            live={isLive}
+            variant="dock"
+            confirmingActionId={confirmingActionId}
+            confirmResults={confirmResults}
+            onConfirm={onConfirm}
+            onJump={onJump}
+          />
+        )}
       </div>
     );
   }
@@ -289,35 +634,30 @@ export function MessageItem({
       <span className="assistant-ai-avatar" aria-hidden="true">
         AI
       </span>
-      <div className="assistant-ai-body">
-        {message.content && <RichText content={message.content} />}
-        {toolCards}
+      <div className={`assistant-ai-body${isLive ? " is-streaming" : ""}`}>
+        <ThinkingBlock
+          thinking={thinking}
+          calls={calls}
+          live={live}
+          hasContent={hasContent}
+          variant="full"
+        />
+        {hasContent && <RichText content={message.content} />}
+        <ReferencesBlock references={references} variant="full" />
+        <ToolGroup
+          calls={calls}
+          runningName={runningName}
+          live={isLive}
+          variant="full"
+          confirmingActionId={confirmingActionId}
+          confirmResults={confirmResults}
+          onConfirm={onConfirm}
+          onJump={onJump}
+        />
       </div>
     </div>
   );
-}
-
-export function ThinkingIndicator({ avatar = false }: { avatar?: boolean }) {
-  const dots = (
-    <span className="assistant-thinking" role="status" aria-live="polite">
-      <span className="assistant-thinking-dots" aria-hidden="true">
-        <i />
-        <i />
-        <i />
-      </span>
-      <span>正在思考</span>
-    </span>
-  );
-  if (!avatar) return dots;
-  return (
-    <div className="assistant-turn assistant-turn-ai">
-      <span className="assistant-ai-avatar" aria-hidden="true">
-        AI
-      </span>
-      <div className="assistant-ai-body">{dots}</div>
-    </div>
-  );
-}
+});
 
 export function EmptyThread({ onPick }: { onPick: (prompt: string) => void }) {
   return (
@@ -368,14 +708,15 @@ export function Composer({
   onChange,
   onSend,
   sending,
-  autoFocus = false,
+  focusTick = 0,
 }: {
   variant: "dock" | "full";
   value: string;
   onChange: (value: string) => void;
   onSend: (preset?: string) => void;
   sending: boolean;
-  autoFocus?: boolean;
+  /** 数值变化即重新聚焦输入框（新对话、切换会话、点击推荐问法后调用） */
+  focusTick?: number;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const maxHeight = variant === "full" ? 200 : 120;
@@ -390,9 +731,18 @@ export function Composer({
     el.style.overflowY = el.scrollHeight > maxHeight ? "auto" : "hidden";
   }, [value, maxHeight, minHeight]);
 
+  // 打开面板、新对话、切换会话后自动聚焦输入框，光标落到末尾
   useEffect(() => {
-    if (autoFocus) textareaRef.current?.focus();
-  }, [autoFocus]);
+    const el = textareaRef.current;
+    if (!el) return;
+    el.focus();
+    const end = el.value.length;
+    try {
+      el.setSelectionRange(end, end);
+    } catch {
+      /* ignore */
+    }
+  }, [focusTick]);
 
   const canSend = !sending && value.trim().length > 0;
 
@@ -402,6 +752,12 @@ export function Composer({
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     if (canSend) onSend();
+  }
+
+  function submit() {
+    onSend();
+    // 点击发送按钮后把焦点交还输入框，方便连续提问
+    textareaRef.current?.focus();
   }
 
   if (variant === "dock") {
@@ -416,7 +772,7 @@ export function Composer({
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
         />
-        <button type="button" onClick={() => onSend()} disabled={!canSend}>
+        <button type="button" onClick={submit} disabled={!canSend}>
           {sending ? "…" : "发送"}
         </button>
       </footer>
@@ -437,7 +793,7 @@ export function Composer({
       <button
         type="button"
         className="assistant-send"
-        onClick={() => onSend()}
+        onClick={submit}
         disabled={!canSend}
         aria-label={sending ? "正在回复" : "发送"}
         title="发送"

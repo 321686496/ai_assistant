@@ -23,6 +23,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -134,5 +135,69 @@ class AssistantSessionServiceTest {
         assertThat(((AiMessage) history.get(1)).text()).isEqualTo("上一答");
         assertThat(history.get(2)).isInstanceOf(UserMessage.class);
         assertThat(((UserMessage) history.get(2)).singleText()).isEqualTo("本轮问题");
+    }
+
+    @Test
+    void 流式发送委托replyStream并下发回调后落库() throws Exception {
+        AssistantAgent.StreamListener listener = mock(AssistantAgent.StreamListener.class);
+        when(agent.replyStream(eq("u-1"), eq("s-1"), anyList(), eq("NATIVE"), eq(listener)))
+                .thenAnswer(invocation -> {
+                    AssistantAgent.StreamListener sink = invocation.getArgument(4);
+                    sink.onThinkingDelta("先查申请进度");
+                    sink.onContentDelta("你的申请在面试中");
+                    return new AssistantAgent.Reply("你的申请在面试中",
+                            MAPPER.readTree("{\"rounds\":1,\"thinking\":\"先查申请进度\",\"calls\":[]}"),
+                            "NATIVE");
+                });
+
+        AssistantSessionService.SendMessageView view = service.sendStream("u-1", "s-1", "req-s1",
+                "我的申请进展如何", listener);
+
+        assertThat(view.assistantMessage().content()).isEqualTo("你的申请在面试中");
+        assertThat(view.assistantMessage().toolCalls().path("thinking").asText()).isEqualTo("先查申请进度");
+        verify(agent, never()).reply(anyString(), anyString(), anyList(), anyString());
+        verify(messageRepository, org.mockito.Mockito.times(2)).save(any());
+    }
+
+    @Test
+    void 流式幂等重放不触发回调且不调模型() throws Exception {
+        AssistantAgent.StreamListener listener = mock(AssistantAgent.StreamListener.class);
+        AssistantMessage existingUser = AssistantMessage.user("m-1", "s-1", "req-s2", "重复问题");
+        AssistantMessage existingAssistant = AssistantMessage.assistant("m-2", "s-1", "m-1", "既有回答",
+                "{\"rounds\":0,\"calls\":[]}");
+        when(messageRepository.findBySessionIdAndRequestId("s-1", "req-s2"))
+                .thenReturn(Optional.of(existingUser));
+        when(messageRepository.findByReplyToId("m-1")).thenReturn(Optional.of(existingAssistant));
+
+        AssistantSessionService.SendMessageView view = service.sendStream("u-1", "s-1", "req-s2",
+                "重复问题", listener);
+
+        assertThat(view.assistantMessage().content()).isEqualTo("既有回答");
+        verify(agent, never()).replyStream(anyString(), anyString(), anyList(), anyString(), any());
+        org.mockito.Mockito.verifyNoInteractions(listener);
+    }
+
+    @Test
+    void 流式模型不可用时兜底降级且保留思考字段() {
+        AssistantAgent.StreamListener listener = mock(AssistantAgent.StreamListener.class);
+        when(agent.replyStream(eq("u-1"), eq("s-1"), anyList(), eq("NATIVE"), eq(listener)))
+                .thenThrow(new AiGateway.AiUnavailableException("connection refused"));
+
+        AssistantSessionService.SendMessageView view = service.sendStream("u-1", "s-1", "req-s3",
+                "你好", listener);
+
+        assertThat(view.assistantMessage().content()).isEqualTo(AssistantSessionService.AI_DOWN_REPLY);
+        assertThat(view.assistantMessage().toolCalls().path("thinking").asText()).isEmpty();
+        assertThat(view.assistantMessage().toolCalls().path("calls").isEmpty()).isTrue();
+    }
+
+    @Test
+    void assertOwned对不存在或他人会话抛404() {
+        when(sessionRepository.findById("s-other")).thenReturn(Optional.empty());
+        when(sessionRepository.findById("s-1")).thenReturn(Optional.of(session));
+        assertThatThrownBy(() -> service.assertOwned("u-1", "s-other"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getCode()).isEqualTo("SESSION_NOT_FOUND"));
+        service.assertOwned("u-1", "s-1");
     }
 }

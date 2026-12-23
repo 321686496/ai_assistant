@@ -90,6 +90,27 @@ public class AssistantSessionService {
 
     @Transactional
     public SendMessageView send(String userId, String sessionId, String requestId, String content) {
+        return sendInternal(userId, sessionId, requestId, content, null);
+    }
+
+    /**
+     * 流式发送（SSE）：与 send 同一套幂等/行锁/落库逻辑，区别是模型调用走 agent.replyStream，
+     * 思考、正文与工具事件经 listener 实时回调；幂等重放不触发任何回调，仅由调用方下发 done。
+     */
+    @Transactional
+    public SendMessageView sendStream(String userId, String sessionId, String requestId, String content,
+                                      AssistantAgent.StreamListener listener) {
+        return sendInternal(userId, sessionId, requestId, content, listener);
+    }
+
+    /** 同步校验会话归属（供 SSE 端点在建立流之前返回 404，而不是以 error 事件收场）。 */
+    @Transactional(readOnly = true)
+    public void assertOwned(String userId, String sessionId) {
+        requireSession(userId, sessionId);
+    }
+
+    private SendMessageView sendInternal(String userId, String sessionId, String requestId, String content,
+                                         AssistantAgent.StreamListener listener) {
         AssistantSession session = sessionRepository.findByIdForUpdate(sessionId)
                 .filter(candidate -> candidate.getUserId().equals(userId))
                 .orElseThrow(() -> BusinessException.notFound("SESSION_NOT_FOUND", "会话不存在"));
@@ -106,15 +127,12 @@ public class AssistantSessionService {
                 messageRepository.findBySessionIdOrderByCreatedAtAscIdAsc(sessionId), content);
         AssistantAgent.Reply reply;
         try {
-            reply = agent.reply(userId, sessionId, history, session.getToolProtocol());
+            reply = listener == null
+                    ? agent.reply(userId, sessionId, history, session.getToolProtocol())
+                    : agent.replyStream(userId, sessionId, history, session.getToolProtocol(), listener);
         } catch (AiGateway.AiUnavailableException e) {
             log.warn("智能体模型调用失败，兜底降级 sessionId={}: {}", sessionId, e.getMessage());
-            try {
-                reply = new AssistantAgent.Reply(AI_DOWN_REPLY, mapper.readTree("{\"rounds\":0,\"calls\":[]}"),
-                        session.getToolProtocol());
-            } catch (Exception parseError) {
-                reply = new AssistantAgent.Reply(AI_DOWN_REPLY, emptyTrace(), session.getToolProtocol());
-            }
+            reply = downReply(session.getToolProtocol());
         }
 
         AssistantMessage userMessage = AssistantMessage.user(UUID.randomUUID().toString(),
@@ -129,6 +147,15 @@ public class AssistantSessionService {
         session.touch();
         sessionRepository.save(session);
         return new SendMessageView(SessionView.of(session), toView(userMessage), toView(assistantMessage));
+    }
+
+    private AssistantAgent.Reply downReply(String toolProtocol) {
+        try {
+            return new AssistantAgent.Reply(AI_DOWN_REPLY,
+                    mapper.readTree("{\"rounds\":0,\"thinking\":\"\",\"calls\":[]}"), toolProtocol);
+        } catch (Exception parseError) {
+            return new AssistantAgent.Reply(AI_DOWN_REPLY, emptyTrace(), toolProtocol);
+        }
     }
 
     // ---------- 内部工具 ----------
@@ -182,7 +209,7 @@ public class AssistantSessionService {
 
     private JsonNode emptyTrace() {
         try {
-            return mapper.readTree("{\"rounds\":0,\"calls\":[]}");
+            return mapper.readTree("{\"rounds\":0,\"thinking\":\"\",\"calls\":[]}");
         } catch (Exception e) {
             return mapper.createObjectNode();
         }

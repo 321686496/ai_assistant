@@ -27,12 +27,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 全局智能体工具循环（对齐 prepare 包 PreparationAgent 模式，上限 5 轮）。
  * 协议：NATIVE（AiGateway.chatWithTools 原生工具规范）→ 网关不支持工具时按会话永久降级
  * PROMPT（系统提示词注入 JSON 指令协议 + JsonExtract 解析 tool_call）→ 无模型密钥时规则式
  * 应答（仅"打开 XX 页面"类指令提示，不发起模型调用）。工具异常一律转文本回填，会话不中断。
+ * 流式入口 replyStream 在同样的循环上把思考/正文/工具事件经 StreamListener 实时下发。
  */
 @Service
 public class AssistantAgent {
@@ -45,6 +47,8 @@ public class AssistantAgent {
             + " 轮上限，请根据已获取的信息直接回答。";
     /** 历史正文注入提示词协议时的字符预算。 */
     private static final int MAX_HISTORY_CHARS = 40_000;
+    /** 推理过程（thinking）落库上限，避免 trace 过大。 */
+    static final int MAX_THINKING_CHARS = 8_000;
     private static final String BUILTIN_SYSTEM_PROMPT = """
             你是 AI 求职与备考助手。用中文回答求职全流程与系统使用问题；结合工具返回的真实数据回答，
             禁止编造用户不存在的数据。工具失败时如实告知并给出下一步建议。
@@ -77,19 +81,54 @@ public class AssistantAgent {
     public record Reply(String content, JsonNode toolCalls, String toolProtocol) {
     }
 
+    /** 流式事件回调：思考增量 / 正文增量 / 工具开始与结束（工具结束事件携带完整调用记录）。 */
+    public interface StreamListener {
+        StreamListener NOOP = new StreamListener() {
+        };
+
+        default void onThinkingDelta(String delta) {
+        }
+
+        default void onContentDelta(String delta) {
+        }
+
+        default void onToolStart(int seq, String name, JsonNode arguments) {
+        }
+
+        default void onToolEnd(JsonNode call) {
+        }
+    }
+
     public Reply reply(String userId, String sessionId, List<ChatMessage> history, String toolProtocol) {
+        return replyInternal(userId, sessionId, history, toolProtocol, new StreamContext(StreamListener.NOOP, false));
+    }
+
+    /**
+     * 流式入口（SSE）：增量实时下发；网关/模型不支持流式时自动回退一次性生成，结果仍由 Reply 返回。
+     * 已执行过工具后流式失败不再回退重跑，避免重复扣减配额或重复建确认卡片。
+     */
+    public Reply replyStream(String userId, String sessionId, List<ChatMessage> history, String toolProtocol,
+                             StreamListener listener) {
+        StreamListener sink = listener == null ? StreamListener.NOOP : listener;
+        return replyInternal(userId, sessionId, history, toolProtocol, new StreamContext(sink, true));
+    }
+
+    private Reply replyInternal(String userId, String sessionId, List<ChatMessage> history, String toolProtocol,
+                                StreamContext ctx) {
         if (modelKeyMissing()) {
-            return ruleReply(history);
+            Reply reply = ruleReply(history);
+            if (ctx.stream) ctx.content(reply.content());
+            return reply;
         }
         if ("PROMPT".equals(toolProtocol)) {
-            return promptLoop(userId, sessionId, history);
+            return promptLoop(userId, sessionId, history, ctx);
         }
         try {
-            return nativeLoop(userId, sessionId, history);
+            return nativeLoop(userId, sessionId, history, ctx);
         } catch (AiGateway.AiUnavailableException e) {
             if (toolUnsupported(e)) {
                 log.warn("网关不支持原生工具调用，会话 {} 永久降级 PROMPT 协议: {}", sessionId, e.getMessage());
-                return promptLoop(userId, sessionId, history);
+                return promptLoop(userId, sessionId, history, ctx);
             }
             throw e;
         }
@@ -97,55 +136,111 @@ public class AssistantAgent {
 
     // ---------- 原生工具协议（LangChain4j ToolSpecification） ----------
 
-    private Reply nativeLoop(String userId, String sessionId, List<ChatMessage> history) {
+    private Reply nativeLoop(String userId, String sessionId, List<ChatMessage> history, StreamContext ctx) {
         ObjectNode trace = emptyTrace();
         ArrayNode calls = (ArrayNode) trace.path("calls");
+        StringBuilder thinking = new StringBuilder();
         List<ChatMessage> messages = new ArrayList<>();
         messages.add(SystemMessage.from(systemPrompt));
         messages.addAll(history);
         int seq = 0;
         for (int round = 0; round <= MAX_TOOL_ROUNDS; round++) {
-            AiMessage answer = gateway.chatWithTools(messages, tools.specifications());
+            AiMessage answer;
+            try {
+                if (ctx.stream) {
+                    answer = gateway.chatWithToolsStream(messages, tools.specifications(),
+                            ctx::content, delta -> appendThinking(thinking, delta, ctx, true));
+                } else {
+                    answer = gateway.chatWithTools(messages, tools.specifications());
+                    appendThinking(thinking, answer == null ? null : answer.thinking(), ctx,
+                            !ctx.thinkingEmitted.get());
+                }
+            } catch (AiGateway.AiUnavailableException e) {
+                // 尚未执行任何工具时，流式失败可安全回退一次性生成；已执行过工具则上抛，避免副作用重复
+                if (ctx.stream && calls.isEmpty() && !toolUnsupported(e)) {
+                    log.warn("流式模型调用失败，回退非流式 sessionId={}: {}", sessionId, e.getMessage());
+                    return nativeLoop(userId, sessionId, history, ctx.nonStream());
+                }
+                throw e;
+            }
             if (answer == null) {
-                return new Reply("", trace, "NATIVE");
+                return buildReply("", trace, "NATIVE", thinking);
             }
             if (!answer.hasToolExecutionRequests()) {
-                return new Reply(answer.text() == null ? "" : answer.text(), trace, "NATIVE");
+                String content = answer.text() == null ? "" : answer.text();
+                // 非流式路径（含流式失败后的回退）一次性补发正文；已流式下发过则不重复
+                if (!ctx.stream && !content.isEmpty() && !ctx.contentEmitted.get()) {
+                    ctx.content(content);
+                }
+                return buildReply(content, trace, "NATIVE", thinking);
             }
             if (round == MAX_TOOL_ROUNDS) {
                 // 达到上限：不再执行新工具，以固定文案收尾（防死循环与预算失控）
-                return new Reply(TOOL_ROUND_LIMIT_REPLY, trace, "NATIVE");
+                return buildReply(TOOL_ROUND_LIMIT_REPLY, trace, "NATIVE", thinking);
             }
             trace.put("rounds", round + 1);
             messages.add(answer);
             for (ToolExecutionRequest request : answer.toolExecutionRequests()) {
                 seq++;
                 JsonNode arguments = parseArguments(request.arguments());
+                ctx.toolStart(seq, request.name(), arguments);
                 long start = System.currentTimeMillis();
                 AssistantTools.ToolOutcome outcome = executeTool(userId, sessionId, request);
-                recordCall(calls, seq, request.name(), arguments, outcome, System.currentTimeMillis() - start);
+                ObjectNode call = recordCall(calls, seq, request.name(), arguments, outcome,
+                        System.currentTimeMillis() - start);
+                ctx.toolEnd(call);
                 messages.add(ToolExecutionResultMessage.from(request, outcome.modelResult()));
             }
         }
-        return new Reply(TOOL_ROUND_LIMIT_REPLY, trace, "NATIVE");
+        return buildReply(TOOL_ROUND_LIMIT_REPLY, trace, "NATIVE", thinking);
     }
 
     // ---------- 提示词 JSON 指令协议（兼容不支持工具调用的模型/网关） ----------
 
-    private Reply promptLoop(String userId, String sessionId, List<ChatMessage> history) {
+    private Reply promptLoop(String userId, String sessionId, List<ChatMessage> history, StreamContext ctx) {
         ObjectNode trace = emptyTrace();
         ArrayNode calls = (ArrayNode) trace.path("calls");
+        StringBuilder thinking = new StringBuilder();
         String system = systemPrompt + "\n\n可用工具：\n" + toolCatalog() + PROMPT_PROTOCOL_INSTRUCTIONS;
         List<ChatMessage> context = history == null ? List.of() : history;
         int seq = 0;
         for (int round = 0; round <= MAX_TOOL_ROUNDS; round++) {
-            String content = gateway.chat(system, renderPlain(context), false, 1800, 0.3, null);
+            String content;
+            boolean[] streamable = {false};
+            if (ctx.stream) {
+                StringBuilder raw = new StringBuilder();
+                boolean[] decided = {false};
+                content = gateway.chatStream(system, renderPlain(context), 1800, 0.3, null,
+                        delta -> {
+                            raw.append(delta);
+                            if (!decided[0]) {
+                                String trimmed = raw.toString().stripLeading();
+                                if (trimmed.isEmpty()) {
+                                    return;
+                                }
+                                decided[0] = true;
+                                // 提示词协议下工具调用是一个 JSON 对象，先缓冲判断，避免把 JSON 原样流给用户
+                                streamable[0] = !trimmed.startsWith("{");
+                            }
+                            if (streamable[0]) {
+                                ctx.content(delta);
+                            }
+                        },
+                        delta -> appendThinking(thinking, delta, ctx, true));
+            } else {
+                content = gateway.chat(system, renderPlain(context), false, 1800, 0.3, null);
+            }
             JsonNode call = parseToolCall(content);
             if (call == null) {
-                return new Reply(content == null ? "" : content.trim(), trace, "PROMPT");
+                String answer = content == null ? "" : content.trim();
+                if (ctx.stream && !answer.isEmpty() && !streamable[0]) {
+                    // 被当作 JSON 缓冲、最终并非工具调用的普通回答：收尾补发全文
+                    ctx.content(answer);
+                }
+                return buildReply(answer, trace, "PROMPT", thinking);
             }
             if (round == MAX_TOOL_ROUNDS) {
-                return new Reply(TOOL_ROUND_LIMIT_REPLY, trace, "PROMPT");
+                return buildReply(TOOL_ROUND_LIMIT_REPLY, trace, "PROMPT", thinking);
             }
             trace.put("rounds", round + 1);
             seq++;
@@ -154,6 +249,7 @@ public class AssistantAgent {
             if (arguments.isMissingNode() || !arguments.isObject()) {
                 arguments = mapper.createObjectNode();
             }
+            ctx.toolStart(seq, name, arguments);
             long start = System.currentTimeMillis();
             AssistantTools.ToolOutcome outcome;
             try {
@@ -162,14 +258,16 @@ public class AssistantAgent {
                 outcome = new AssistantTools.ToolOutcome(false, "工具执行失败：" + e.getMessage(),
                         "工具执行失败", null, null);
             }
-            recordCall(calls, seq, name, arguments, outcome, System.currentTimeMillis() - start);
+            ObjectNode recorded = recordCall(calls, seq, name, arguments, outcome,
+                    System.currentTimeMillis() - start);
+            ctx.toolEnd(recorded);
             // 工具结果以「助手指令 + 用户回填」的形式续写上下文，供下一轮模型判断是否继续调用
             List<ChatMessage> next = new ArrayList<>(context);
             next.add(AiMessage.from(content));
             next.add(UserMessage.from("工具 " + name + " 返回结果：\n" + outcome.modelResult()));
             context = next;
         }
-        return new Reply(TOOL_ROUND_LIMIT_REPLY, trace, "PROMPT");
+        return buildReply(TOOL_ROUND_LIMIT_REPLY, trace, "PROMPT", thinking);
     }
 
     // ---------- 无密钥规则式降级 ----------
@@ -181,7 +279,7 @@ public class AssistantAgent {
 
     private Reply ruleReply(List<ChatMessage> history) {
         ObjectNode trace = emptyTrace();
-        return new Reply(RuleNavigator.navigate(lastUserText(history)), trace, "NATIVE");
+        return buildReply(RuleNavigator.navigate(lastUserText(history)), trace, "NATIVE", null);
     }
 
     /** 规则式导航：页面关键词命中即给路径（误命中成本低）；未命中给固定降级文案。 */
@@ -251,9 +349,9 @@ public class AssistantAgent {
         }
     }
 
-    /** 溯源记录（键恒存在，结构 = Produces 第 3 节合同）。 */
-    private void recordCall(ArrayNode calls, int seq, String name, JsonNode arguments,
-                            AssistantTools.ToolOutcome outcome, long durationMs) {
+    /** 溯源记录（键恒存在，结构 = Produces 第 3 节合同；references 为知识库检索命中的可引用资料）。 */
+    private ObjectNode recordCall(ArrayNode calls, int seq, String name, JsonNode arguments,
+                                  AssistantTools.ToolOutcome outcome, long durationMs) {
         ObjectNode call = calls.addObject();
         call.put("seq", seq);
         call.put("name", name);
@@ -268,11 +366,37 @@ public class AssistantAgent {
             call.putNull("pendingActionId");
             call.putNull("preview");
         }
+        JsonNode references = outcome == null ? null : outcome.references();
+        if (references != null && references.isArray() && !references.isEmpty()) {
+            call.set("references", references);
+        } else {
+            call.putNull("references");
+        }
+        return call;
+    }
+
+    private void appendThinking(StringBuilder thinking, String delta, StreamContext ctx, boolean emit) {
+        if (delta == null || delta.isEmpty()) {
+            return;
+        }
+        if (thinking.length() < MAX_THINKING_CHARS) {
+            int room = MAX_THINKING_CHARS - thinking.length();
+            thinking.append(delta.length() > room ? delta.substring(0, room) : delta);
+        }
+        if (emit) {
+            ctx.thinking(delta);
+        }
+    }
+
+    private Reply buildReply(String content, ObjectNode trace, String protocol, StringBuilder thinking) {
+        trace.put("thinking", thinking == null ? "" : thinking.toString());
+        return new Reply(content == null ? "" : content, trace, protocol);
     }
 
     private ObjectNode emptyTrace() {
         ObjectNode trace = mapper.createObjectNode();
         trace.put("rounds", 0);
+        trace.put("thinking", "");
         trace.putArray("calls");
         return trace;
     }
@@ -335,5 +459,54 @@ public class AssistantAgent {
     private static String truncate(String text, int maxChars) {
         String value = text == null ? "" : text;
         return value.length() <= maxChars ? value : value.substring(0, maxChars);
+    }
+
+    /** 单次回复的流式上下文：封装监听器与「是否已下发过内容/思考」标记，回退非流式时避免重复补发。 */
+    private static final class StreamContext {
+        private final StreamListener listener;
+        private final boolean stream;
+        private final AtomicBoolean contentEmitted;
+        private final AtomicBoolean thinkingEmitted;
+
+        private StreamContext(StreamListener listener, boolean stream) {
+            this(listener, stream, new AtomicBoolean(false), new AtomicBoolean(false));
+        }
+
+        private StreamContext(StreamListener listener, boolean stream, AtomicBoolean contentEmitted,
+                              AtomicBoolean thinkingEmitted) {
+            this.listener = listener;
+            this.stream = stream;
+            this.contentEmitted = contentEmitted;
+            this.thinkingEmitted = thinkingEmitted;
+        }
+
+        /** 回退到非流式生成：沿用同一监听器与已下发标记。 */
+        private StreamContext nonStream() {
+            return new StreamContext(listener, false, contentEmitted, thinkingEmitted);
+        }
+
+        private void thinking(String delta) {
+            if (delta == null || delta.isEmpty()) {
+                return;
+            }
+            thinkingEmitted.set(true);
+            listener.onThinkingDelta(delta);
+        }
+
+        private void content(String delta) {
+            if (delta == null || delta.isEmpty()) {
+                return;
+            }
+            contentEmitted.set(true);
+            listener.onContentDelta(delta);
+        }
+
+        private void toolStart(int seq, String name, JsonNode arguments) {
+            listener.onToolStart(seq, name, arguments);
+        }
+
+        private void toolEnd(JsonNode call) {
+            listener.onToolEnd(call);
+        }
     }
 }

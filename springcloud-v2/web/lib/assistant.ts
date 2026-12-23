@@ -3,11 +3,14 @@
  * 路径前缀 /api/v2 由 lib/api.ts 统一拼接。
  * 定稿要点：
  * - 确认端点为 /sessions/{sessionId}/actions/{actionId}/confirm（无 body），无 DELETE 会话端点；
- * - MessageView.toolCalls：user 恒为 null，assistant 为 { rounds, calls[] } 对象，calls 各键恒存在；
- * - 确认失败仍返回 HTTP 200，按 status / result.ok 判定成败。
+ * - MessageView.toolCalls：user 恒为 null，assistant 为 { rounds, thinking, calls[] } 对象，calls 各键恒存在；
+ * - 确认失败仍返回 HTTP 200，按 status / result.ok 判定成败；
+ * - 流式发送走 POST /messages/stream（SSE：thinking / delta / tool_start / tool_end / done / error），
+ *   服务端不支持流式时返回 null，由调用方以同一 requestId 回退普通 POST /messages（幂等）。
  */
-import { asArray, asRecord, get, post, toEpochSeconds } from "./api";
+import { ApiError, apiBase, asArray, asRecord, get, handleUnauthorized, post, toEpochSeconds } from "./api";
 import { newRequestId, numOf, recArray, strOf } from "./career";
+import { readToken } from "./session";
 
 export interface AssistantSession {
   id: string;
@@ -36,6 +39,16 @@ export interface MockInterviewPreview {
   quotaNote: string;
 }
 
+/** 可引用的参考资料（目前由 search_knowledge 命中知识库产出） */
+export interface AssistantReference {
+  documentId: string;
+  title: string;
+  heading: string;
+  snippet: string;
+  score: number;
+  source: string;
+}
+
 export interface AssistantToolCall {
   seq: number;
   name: string;
@@ -45,10 +58,13 @@ export interface AssistantToolCall {
   durationMs: number;
   pendingActionId: string | null;
   preview: MockInterviewPreview | null;
+  references: AssistantReference[];
 }
 
 export interface AssistantToolCalls {
   rounds: number;
+  /** 推理模型输出的思考过程（无则空串） */
+  thinking: string;
   calls: AssistantToolCall[];
 }
 
@@ -147,6 +163,18 @@ export function normalizePreview(raw: unknown): MockInterviewPreview | null {
   };
 }
 
+export function normalizeReference(raw: unknown): AssistantReference {
+  const r = asRecord(raw);
+  return {
+    documentId: strOf(r.documentId),
+    title: strOf(r.title),
+    heading: strOf(r.heading),
+    snippet: strOf(r.snippet),
+    score: numOf(r.score),
+    source: strOf(r.source, "doc"),
+  };
+}
+
 export function normalizeToolCall(raw: unknown, index = 0): AssistantToolCall {
   const r = asRecord(raw);
   return {
@@ -158,6 +186,7 @@ export function normalizeToolCall(raw: unknown, index = 0): AssistantToolCall {
     durationMs: numOf(r.durationMs),
     pendingActionId: nullableText(r.pendingActionId),
     preview: normalizePreview(r.preview),
+    references: recArray(r.references).map(normalizeReference),
   };
 }
 
@@ -166,6 +195,7 @@ export function normalizeToolCalls(raw: unknown): AssistantToolCalls | null {
   const r = asRecord(raw);
   return {
     rounds: numOf(r.rounds),
+    thinking: strOf(r.thinking),
     calls: recArray(r.calls).map((item, index) => normalizeToolCall(item, index + 1)),
   };
 }
@@ -246,10 +276,14 @@ export async function fetchMessages(sessionId: string): Promise<AssistantMessage
   return normalizeAssistantMessages(raw);
 }
 
-export async function sendMessage(sessionId: string, content: string): Promise<SendMessageResult> {
+export async function sendMessage(
+  sessionId: string,
+  content: string,
+  requestId?: string,
+): Promise<SendMessageResult> {
   const raw = await post<unknown>(
     `/ai/assistant/sessions/${encodeURIComponent(sessionId)}/messages`,
-    { requestId: newRequestId(), content },
+    { requestId: requestId || newRequestId(), content },
   );
   const r = asRecord(raw);
   return {
@@ -267,4 +301,160 @@ export async function confirmAction(
     `/ai/assistant/sessions/${encodeURIComponent(sessionId)}/actions/${encodeURIComponent(actionId)}/confirm`,
   );
   return normalizeActionConfirm(raw);
+}
+
+/** 流式发送的回调集合（思考增量 / 正文增量 / 工具开始与结束） */
+export interface AssistantStreamCallbacks {
+  onThinking?: (delta: string) => void;
+  onDelta?: (delta: string) => void;
+  onToolStart?: (call: { seq: number; name: string; arguments: Record<string, unknown> }) => void;
+  onToolEnd?: (call: AssistantToolCall) => void;
+}
+
+function streamErrorText(payload: unknown, status: number): string {
+  if (payload && typeof payload === "object") {
+    const body = payload as Record<string, unknown>;
+    const error = body.error;
+    if (error && typeof error === "object") {
+      const message = (error as Record<string, unknown>).message;
+      if (typeof message === "string" && message) return message;
+    }
+    if (typeof body.message === "string" && body.message) return body.message;
+  }
+  return `请求失败 (${status})`;
+}
+
+function doneResult(payload: Record<string, unknown>): SendMessageResult {
+  return {
+    session: normalizeSession(payload.session),
+    userMessage: payload.userMessage ? normalizeAssistantMessage(payload.userMessage) : null,
+    assistantMessage: payload.assistantMessage ? normalizeAssistantMessage(payload.assistantMessage) : null,
+  };
+}
+
+/**
+ * 流式发送（SSE，fetch + ReadableStream 解析）。
+ * 返回 null 表示服务端/网关不支持流式（404/405/415/501 或非事件流响应），
+ * 调用方应以同一 requestId 回退普通 sendMessage，保证幂等不重复落库。
+ */
+export async function streamMessage(
+  sessionId: string,
+  content: string,
+  requestId: string,
+  callbacks: AssistantStreamCallbacks,
+): Promise<SendMessageResult | null> {
+  const token = readToken();
+  let res: Response;
+  try {
+    res = await fetch(
+      `${apiBase()}/api/v2/ai/assistant/sessions/${encodeURIComponent(sessionId)}/messages/stream`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ requestId, content }),
+        cache: "no-store",
+      },
+    );
+  } catch {
+    throw new ApiError(0, "网络异常，请检查服务是否可用");
+  }
+  if (res.status === 401) {
+    handleUnauthorized();
+    throw new ApiError(401, "登录已过期，请重新登录");
+  }
+  if (res.status === 404 || res.status === 405 || res.status === 415 || res.status === 501) {
+    return null;
+  }
+  if (!res.ok) {
+    let payload: unknown = null;
+    try {
+      payload = await res.json();
+    } catch {
+      /* 非 JSON 错误体 */
+    }
+    throw new ApiError(res.status, streamErrorText(payload, res.status));
+  }
+  const contentType = res.headers.get("content-type") ?? "";
+  if (!res.body || !contentType.includes("text/event-stream")) {
+    // 网关把流式响应缓冲/降级成了普通 JSON：回退普通发送
+    return null;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let result: SendMessageResult | null = null;
+  let failure: Error | null = null;
+
+  const handleFrame = (frame: string) => {
+    let event = "message";
+    const dataLines: string[] = [];
+    for (const rawLine of frame.split("\n")) {
+      const line = rawLine.replace(/\r$/, "");
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+    }
+    if (!dataLines.length) return;
+    let payload: unknown;
+    try {
+      payload = JSON.parse(dataLines.join("\n"));
+    } catch {
+      return;
+    }
+    const obj = asRecord(payload);
+    switch (event) {
+      case "thinking": {
+        const delta = strOf(obj.delta);
+        if (delta) callbacks.onThinking?.(delta);
+        break;
+      }
+      case "delta": {
+        const delta = strOf(obj.delta);
+        if (delta) callbacks.onDelta?.(delta);
+        break;
+      }
+      case "tool_start":
+        callbacks.onToolStart?.({
+          seq: numOf(obj.seq),
+          name: strOf(obj.name),
+          arguments: asRecord(obj.arguments),
+        });
+        break;
+      case "tool_end":
+        callbacks.onToolEnd?.(normalizeToolCall(obj, numOf(obj.seq)));
+        break;
+      case "done":
+        result = doneResult(obj);
+        break;
+      case "error":
+        failure = new Error(strOf(obj.message) || "生成失败，请稍后重试");
+        break;
+      default:
+        break;
+    }
+  };
+
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (value) buffer += decoder.decode(value, { stream: true });
+      let index = buffer.indexOf("\n\n");
+      while (index >= 0) {
+        handleFrame(buffer.slice(0, index));
+        buffer = buffer.slice(index + 2);
+        index = buffer.indexOf("\n\n");
+      }
+      if (done) break;
+    }
+    if (buffer.trim()) handleFrame(buffer);
+  } catch {
+    throw new ApiError(0, "连接中断，请重试");
+  }
+  if (failure) throw failure;
+  if (!result) throw new ApiError(0, "连接已中断，请重试");
+  return result;
 }

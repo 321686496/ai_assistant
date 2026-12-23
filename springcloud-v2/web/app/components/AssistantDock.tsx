@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import AssistantStage from "./assistant/AssistantStage";
-import { Composer, MessageItem, ThinkingIndicator } from "./assistant/AssistantParts";
+import { Composer, MessageItem } from "./assistant/AssistantParts";
 import { useAssistantChat } from "./assistant/useAssistantChat";
 
 type Mode = "closed" | "dock" | "full";
@@ -32,6 +32,8 @@ export default function AssistantDock() {
     }
   });
   const bottomRef = useRef<HTMLDivElement>(null);
+  // 自增即让悬浮窗输入框重新聚焦（新会话后）
+  const [focusTick, setFocusTick] = useState(0);
 
   const chat = useAssistantChat({ active: mode !== "closed", trackSessions: mode === "full" });
 
@@ -81,7 +83,7 @@ export default function AssistantDock() {
 
   useEffect(() => {
     if (mode === "dock") bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [mode, chat.messages, chat.sending, chat.confirmResults]);
+  }, [mode, chat.messages, chat.liveMessage, chat.confirmResults]);
 
   // 放大形态下点击跳转后还原为悬浮窗，避免全屏弹层挡住目标页面
   const jump = useCallback(
@@ -137,7 +139,11 @@ export default function AssistantDock() {
               <button
                 type="button"
                 className="ghost btn-sm"
-                onClick={chat.newSession}
+                onClick={() => {
+                  if (chat.sending) return;
+                  chat.newSession();
+                  setFocusTick((value) => value + 1);
+                }}
                 disabled={chat.sending}
               >
                 新会话
@@ -168,7 +174,18 @@ export default function AssistantDock() {
                 onJump={jump}
               />
             ))}
-            {chat.sending && <ThinkingIndicator />}
+            {chat.liveMessage && chat.liveMeta && (
+              <MessageItem
+                key="live"
+                message={chat.liveMessage}
+                live={chat.liveMeta}
+                variant="dock"
+                confirmingActionId={chat.confirmingActionId}
+                confirmResults={chat.confirmResults}
+                onConfirm={chat.confirm}
+                onJump={jump}
+              />
+            )}
             <div ref={bottomRef} />
           </div>
           <Composer
@@ -177,6 +194,7 @@ export default function AssistantDock() {
             onChange={chat.setInput}
             onSend={chat.send}
             sending={chat.sending}
+            focusTick={focusTick}
           />
         </section>
       )}
@@ -184,6 +202,8 @@ export default function AssistantDock() {
       {mode === "full" && (
         <AssistantStage
           messages={chat.messages}
+          liveMessage={chat.liveMessage}
+          liveMeta={chat.liveMeta}
           sessions={chat.sessions}
           sessionsLoaded={chat.sessionsLoaded}
           sessionId={chat.sessionId}

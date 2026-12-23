@@ -9,13 +9,21 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.task.SyncTaskExecutor;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -35,7 +43,8 @@ class AssistantControllerHttpTest {
     void setUp() {
         sessions = mock(AssistantSessionService.class);
         actions = mock(AssistantActionService.class);
-        mvc = MockMvcBuilders.standaloneSetup(new AssistantController(sessions, actions))
+        mvc = MockMvcBuilders.standaloneSetup(new AssistantController(sessions, actions,
+                        new SyncTaskExecutor(), MAPPER))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
         UserContext.set(new UserContext.CurrentUser("u-1", "USER"));
@@ -121,5 +130,107 @@ class AssistantControllerHttpTest {
         mvc.perform(post("/api/v2/ai/assistant/sessions/s-1/actions/pa-2/confirm"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error.code").value("ACTION_NOT_PENDING"));
+    }
+
+    /** 捕获 SseEmitter 写入的帧（event:xxx / data:{...}），用于断言流式事件序列。 */
+    private static final class CapturingEmitter extends SseEmitter {
+
+        private final List<String> frames = new CopyOnWriteArrayList<>();
+
+        private CapturingEmitter() {
+            super(AssistantController.STREAM_TIMEOUT_MS);
+        }
+
+        @Override
+        public void send(SseEventBuilder builder) {
+            builder.build().forEach(part -> frames.add(String.valueOf(part.getData())));
+        }
+
+        private String joined() {
+            return String.join("", frames);
+        }
+    }
+
+    @Test
+    void 流式端点按序下发思考工具正文与完成事件() {
+        CapturingEmitter emitter = new CapturingEmitter();
+        AssistantController controller = new AssistantController(sessions, actions, new SyncTaskExecutor(), MAPPER) {
+            @Override
+            protected SseEmitter createEmitter() {
+                return emitter;
+            }
+        };
+        AssistantSessionService.SessionView sessionView =
+                new AssistantSessionService.SessionView("s-1", "我的申请进展如何", null, null);
+        AssistantSessionService.MessageView userView =
+                new AssistantSessionService.MessageView("m-1", "user", "我的申请进展如何", null, null);
+        AssistantSessionService.MessageView assistantView =
+                new AssistantSessionService.MessageView("m-2", "assistant", "你的申请在面试中",
+                        MAPPER.createObjectNode(), null);
+        when(sessions.sendStream(eq("u-1"), eq("s-1"), eq("req-s"), eq("我的申请进展如何"), any()))
+                .thenAnswer(invocation -> {
+                    AssistantAgent.StreamListener listener = invocation.getArgument(4);
+                    listener.onThinkingDelta("先查一下申请进度");
+                    listener.onToolStart(1, "get_application_status", MAPPER.createObjectNode());
+                    listener.onToolEnd(MAPPER.readTree("{\"seq\":1,\"name\":\"get_application_status\","
+                            + "\"arguments\":{},\"ok\":true,\"summary\":\"共 1 个申请\",\"durationMs\":120,"
+                            + "\"pendingActionId\":null,\"preview\":null,\"references\":null}"));
+                    listener.onContentDelta("你的申请");
+                    listener.onContentDelta("在面试中");
+                    return new AssistantSessionService.SendMessageView(sessionView, userView, assistantView);
+                });
+
+        SseEmitter returned = controller.sendStream("s-1",
+                new AssistantController.SendRequest("req-s", "我的申请进展如何"));
+
+        assertThat(returned).isSameAs(emitter);
+        String stream = emitter.joined();
+        int thinking = stream.indexOf("event:thinking");
+        int toolStart = stream.indexOf("event:tool_start");
+        int toolEnd = stream.indexOf("event:tool_end");
+        int delta = stream.indexOf("event:delta");
+        int done = stream.indexOf("event:done");
+        assertThat(thinking).isGreaterThanOrEqualTo(0);
+        assertThat(toolStart).isGreaterThan(thinking);
+        assertThat(toolEnd).isGreaterThan(toolStart);
+        assertThat(delta).isGreaterThan(toolEnd);
+        assertThat(done).isGreaterThan(delta);
+        assertThat(stream).contains("\"delta\":\"先查一下申请进度\"")
+                .contains("\"delta\":\"你的申请\"")
+                .contains("\"name\":\"get_application_status\"")
+                .contains("\"summary\":\"共 1 个申请\"")
+                .contains("\"assistantMessage\":{\"id\":\"m-2\"");
+        verify(sessions).assertOwned("u-1", "s-1");
+    }
+
+    @Test
+    void 流式端点归属校验失败时在建立流之前返回404() throws Exception {
+        doThrow(BusinessException.notFound("SESSION_NOT_FOUND", "会话不存在"))
+                .when(sessions).assertOwned("u-1", "s-other");
+
+        mvc.perform(post("/api/v2/ai/assistant/sessions/s-other/messages/stream")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"requestId\":\"req-s\",\"content\":\"你好\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.error.code").value("SESSION_NOT_FOUND"));
+    }
+
+    @Test
+    void 流式端点异常时以error事件收尾() throws Exception {
+        CapturingEmitter emitter = new CapturingEmitter();
+        AssistantController controller = new AssistantController(sessions, actions, new SyncTaskExecutor(), MAPPER) {
+            @Override
+            protected SseEmitter createEmitter() {
+                return emitter;
+            }
+        };
+        when(sessions.sendStream(eq("u-1"), eq("s-1"), eq("req-e"), eq("你好"), any()))
+                .thenThrow(BusinessException.notFound("SESSION_NOT_FOUND", "会话不存在"));
+
+        controller.sendStream("s-1", new AssistantController.SendRequest("req-e", "你好"));
+
+        assertThat(emitter.joined()).contains("event:error")
+                .contains("\"code\":\"SESSION_NOT_FOUND\"");
     }
 }

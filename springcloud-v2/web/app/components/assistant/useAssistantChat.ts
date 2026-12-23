@@ -1,15 +1,16 @@
 "use client";
 
 /**
- * 全局智能体的会话状态：当前会话、消息列表、发送/确认动作、历史会话列表。
+ * 全局智能体的会话状态：当前会话、消息列表、发送（SSE 流式 + 非流式回退）/确认动作、历史会话列表。
  * 悬浮窗（dock）与放大对话（full）共用同一份状态，切换形态时对话不中断。
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
 import {
   ActionConfirmView,
   AssistantMessage,
   AssistantSession,
+  AssistantToolCall,
   confirmAction,
   confirmErrorText,
   createSession,
@@ -17,7 +18,9 @@ import {
   isConfirmSuccess,
   listSessions,
   sendMessage,
+  streamMessage,
 } from "@/lib/assistant";
+import { newRequestId } from "@/lib/career";
 import { errText } from "@/lib/format";
 import { showToast } from "../Toast";
 
@@ -27,6 +30,15 @@ function textOf(value: unknown): string {
   if (value === null || value === undefined) return "";
   const text = String(value);
   return text === "null" ? "" : text;
+}
+
+/** 流式生成中的临时助手消息状态（done 后由落库消息替换） */
+export interface AssistantLiveState {
+  content: string;
+  thinking: string;
+  calls: AssistantToolCall[];
+  running: { seq: number; name: string } | null;
+  startedAt: number;
 }
 
 export interface AssistantChatOptions {
@@ -44,6 +56,7 @@ export function useAssistantChat({ active, trackSessions }: AssistantChatOptions
   const [historyLoading, setHistoryLoading] = useState(false);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [live, setLive] = useState<AssistantLiveState | null>(null);
   const [confirmingActionId, setConfirmingActionId] = useState("");
   const [confirmResults, setConfirmResults] = useState<Record<string, ActionConfirmView>>({});
   // 新建会话时跳过首次历史拉取，避免并发请求回写覆盖刚发出的消息
@@ -124,7 +137,9 @@ export function useAssistantChat({ active, trackSessions }: AssistantChatOptions
       if (!text || sending) return;
       setSending(true);
       setInput("");
-      const localId = `local-${Date.now()}`;
+      const requestId = newRequestId();
+      const startedAt = Date.now();
+      const localId = `local-${startedAt}`;
       setMessages((prev) => [
         ...prev,
         {
@@ -132,9 +147,10 @@ export function useAssistantChat({ active, trackSessions }: AssistantChatOptions
           role: "user",
           content: text,
           toolCalls: null,
-          createdAt: Math.floor(Date.now() / 1000),
+          createdAt: Math.floor(startedAt / 1000),
         },
       ]);
+      setLive({ content: "", thinking: "", calls: [], running: null, startedAt });
       try {
         let sid = sessionId;
         if (!sid) {
@@ -148,17 +164,49 @@ export function useAssistantChat({ active, trackSessions }: AssistantChatOptions
           setSessionId(created.id);
           sid = created.id;
         }
-        const data = await sendMessage(sid, text);
+        let streamed = null;
+        try {
+          streamed = await streamMessage(sid, text, requestId, {
+            onThinking: (delta) =>
+              setLive((prev) => (prev ? { ...prev, thinking: prev.thinking + delta } : prev)),
+            onDelta: (delta) =>
+              setLive((prev) => (prev ? { ...prev, content: prev.content + delta } : prev)),
+            onToolStart: (call) =>
+              setLive((prev) =>
+                prev ? { ...prev, running: { seq: call.seq, name: call.name } } : prev,
+              ),
+            onToolEnd: (call) =>
+              setLive((prev) =>
+                prev ? { ...prev, calls: [...prev.calls, call], running: null } : prev,
+              ),
+          });
+        } catch (e) {
+          // 认证/参数/会话不存在等确定性失败直接上抛；断线、网关超时、服务端 error 事件回退普通发送
+          if (e instanceof ApiError && (e.status === 400 || e.status === 401 || e.status === 404)) {
+            throw e;
+          }
+          streamed = null;
+        }
+        let result = streamed;
+        if (!result) {
+          // 回退非流式：清空半截的流式态，同一 requestId 保证服务端幂等不重复落库
+          setLive((prev) =>
+            prev ? { ...prev, content: "", thinking: "", calls: [], running: null } : prev,
+          );
+          result = await sendMessage(sid, text, requestId);
+        }
         setMessages((prev) => {
           const next = prev.filter((item) => item.id !== localId);
-          if (data.userMessage) next.push(data.userMessage);
-          if (data.assistantMessage) next.push(data.assistantMessage);
+          if (result.userMessage) next.push(result.userMessage);
+          if (result.assistantMessage) next.push(result.assistantMessage);
           return next;
         });
-        if (data.session) upsertSession(data.session);
+        setLive(null);
+        if (result.session) upsertSession(result.session);
         if (trackSessions) void refreshSessions();
       } catch (e) {
         setMessages((prev) => prev.filter((item) => item.id !== localId));
+        setLive(null);
         // 发送失败时把原文还给输入框，避免用户重新打字
         setInput((prev) => prev || text);
         showToast(errText(e), true);
@@ -229,6 +277,23 @@ export function useAssistantChat({ active, trackSessions }: AssistantChatOptions
     [sending, sessionId],
   );
 
+  // 流式中的临时助手消息：与落库消息同构，复用同一套消息渲染
+  const liveMessage = useMemo<AssistantMessage | null>(() => {
+    if (!live) return null;
+    return {
+      id: "live",
+      role: "assistant",
+      content: live.content,
+      toolCalls: { rounds: 0, thinking: live.thinking, calls: live.calls },
+      createdAt: Math.floor(live.startedAt / 1000),
+    };
+  }, [live]);
+
+  const liveMeta = useMemo(
+    () => (live ? { startedAt: live.startedAt, runningName: live.running?.name ?? null } : null),
+    [live],
+  );
+
   return {
     sessionId,
     messages,
@@ -238,6 +303,8 @@ export function useAssistantChat({ active, trackSessions }: AssistantChatOptions
     input,
     setInput,
     sending,
+    liveMessage,
+    liveMeta,
     confirmingActionId,
     confirmResults,
     send,

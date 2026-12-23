@@ -40,6 +40,11 @@ function notifyUnauthorized(): void {
   }
 }
 
+/** 供自定义 fetch 链路（如 SSE 流式请求）在收到 401 时复用全局登出与跳转登录处理 */
+export function handleUnauthorized(): void {
+  notifyUnauthorized();
+}
+
 /** 凭证校验类接口：401 是"账号或密码不正确"，不是会话过期 */
 function isCredentialPath(path: string): boolean {
   return path === "/auth/login" || path === "/auth/register";

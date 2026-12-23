@@ -42,6 +42,8 @@ public class AssistantTools {
     /** 回填模型的工具结果上限（超出截断，保护上下文预算）。 */
     static final int MAX_MODEL_RESULT_CHARS = 2000;
     static final int MAX_SUMMARY_CHARS = 300;
+    /** 参考资料片段截断长度（前端「参考内容」卡片展示用）。 */
+    static final int MAX_REFERENCE_SNIPPET_CHARS = 240;
 
     private final CareerInternalClient career;
     private final QuestionInternalClient questions;
@@ -68,8 +70,17 @@ public class AssistantTools {
                 .defaultHeader(SecurityHeaders.INTERNAL_TOKEN, internalToken).build();
     }
 
+    /**
+     * 工具执行结果。references 为可引用的参考资料（目前仅 search_knowledge 产出，
+     * 每项 {documentId,title,heading,snippet,score,source}），无则 null。
+     */
     public record ToolOutcome(boolean ok, String modelResult, String summary,
-                              String pendingActionId, JsonNode preview) {
+                              String pendingActionId, JsonNode preview, JsonNode references) {
+
+        public ToolOutcome(boolean ok, String modelResult, String summary,
+                           String pendingActionId, JsonNode preview) {
+            this(ok, modelResult, summary, pendingActionId, preview, null);
+        }
     }
 
     public boolean isHighRisk(String name) {
@@ -153,7 +164,7 @@ public class AssistantTools {
         }
         if (outcome.summary() != null && outcome.summary().length() > MAX_SUMMARY_CHARS) {
             outcome = new ToolOutcome(outcome.ok(), outcome.modelResult(), truncate(outcome.summary(), MAX_SUMMARY_CHARS),
-                    outcome.pendingActionId(), outcome.preview());
+                    outcome.pendingActionId(), outcome.preview(), outcome.references());
         }
         log.debug("智能体工具执行完成 name={} ok={} costMs={}", name, outcome.ok(),
                 System.currentTimeMillis() - start);
@@ -191,13 +202,22 @@ public class AssistantTools {
             return simple(true, "没有找到相关知识库资料。", "知识库未命中（query=" + query + "）");
         }
         StringBuilder summary = new StringBuilder("知识库命中 ").append(hits.size()).append(" 条：");
+        ArrayNode references = mapper.createArrayNode();
         for (JsonNode hit : hits) {
             String title = hit.path("documentName").asText(hit.path("document_name").asText(""));
             if (!title.isBlank()) {
                 summary.append("《").append(title).append("》；");
             }
+            ObjectNode reference = references.addObject();
+            reference.put("documentId", hit.path("documentId").asText(hit.path("document_id").asText("")));
+            reference.put("title", title);
+            reference.put("heading", hit.path("heading").asText(""));
+            reference.put("snippet", truncate(hit.path("content").asText(""), MAX_REFERENCE_SNIPPET_CHARS));
+            reference.put("score", hit.path("score").asDouble(0));
+            reference.put("source", hit.path("source").asText("doc"));
         }
-        return simple(true, truncate(hits.toString(), MAX_MODEL_RESULT_CHARS), summary.toString());
+        return new ToolOutcome(true, truncate(hits.toString(), MAX_MODEL_RESULT_CHARS),
+                summary.toString(), null, null, references);
     }
 
     private ToolOutcome getPosition(String userId, JsonNode args) {

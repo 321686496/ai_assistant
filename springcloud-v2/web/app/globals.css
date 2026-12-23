@@ -1138,3 +1138,144 @@ audio { max-width: 100%; }
   .assistant-empty { padding-top: 4vh; }
 }
 .assistant-head { flex-wrap: wrap; }
+
+/* ================= 全局 AI 智能体：思考过程 / 参考内容 / 工具分组 / 流式光标 ================= */
+
+/* 思考过程：胶囊头部（可展开）+ 左侧竖线正文（推理文本 + 工具步骤） */
+.assistant-think { min-width: 0; }
+.assistant-think-head {
+  display: inline-flex; align-items: center; gap: 7px;
+  max-width: 100%;
+  padding: 5px 10px 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-soft);
+  color: var(--text-dim);
+  font-size: 0.8rem; font-weight: 500;
+  box-shadow: none;
+}
+.assistant-think-head:hover { background: var(--bg-hover); color: var(--text); box-shadow: none; transform: none; }
+.assistant-think-icon { flex: none; color: var(--accent); }
+.assistant-think-label { flex: none; font-weight: 600; }
+.assistant-think-meta {
+  color: var(--text-faint); font-weight: 400;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.assistant-think-chevron { flex: none; margin-left: 2px; transition: transform 0.18s ease; }
+.assistant-think.is-open .assistant-think-chevron,
+.assistant-tool-group.is-open .assistant-think-chevron { transform: rotate(180deg); }
+.assistant-think.is-live .assistant-think-head { border-color: var(--accent-line); color: var(--text); }
+.assistant-think-body {
+  margin-top: 8px;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--accent-line);
+  display: grid; gap: 8px; min-width: 0;
+}
+.assistant-think-text {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 0.86rem; line-height: 1.7;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 220px; overflow-y: auto;
+}
+.assistant-think-wait { margin: 0; color: var(--text-faint); font-size: 0.84rem; }
+
+/* 思考步骤（工具调用时间线） */
+.assistant-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.assistant-steps li { display: flex; align-items: baseline; gap: 8px; font-size: 0.82rem; color: var(--text-dim); min-width: 0; }
+.assistant-step-dot {
+  flex: none; width: 16px; height: 16px; border-radius: 50%;
+  display: inline-grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent-strong);
+  font-size: 0.66rem; font-weight: 700; line-height: 1;
+  transform: translateY(2px);
+}
+.assistant-steps li.is-fail .assistant-step-dot { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); }
+.assistant-step-spin { background: transparent; border: 2px solid var(--accent-line); border-top-color: var(--accent); animation: assistant-spin 0.8s linear infinite; }
+.assistant-step-name { flex: none; font-weight: 600; color: var(--text); }
+.assistant-step-meta { flex: none; color: var(--text-faint); font-size: 0.76rem; font-variant-numeric: tabular-nums; }
+
+/* 参考内容：知识库命中资料卡片 */
+.assistant-refs { display: grid; gap: 8px; min-width: 0; }
+.assistant-refs-title {
+  margin: 0; display: inline-flex; align-items: center; gap: 6px;
+  color: var(--text-faint); font-size: 0.78rem; font-weight: 600;
+}
+.assistant-refs-title span { font-weight: 400; }
+.assistant-ref-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.assistant-ref {
+  display: grid; gap: 4px; align-content: start; min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-card);
+  box-shadow: var(--shadow-sm);
+}
+.assistant-ref-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.assistant-ref-index {
+  flex: none; width: 18px; height: 18px; border-radius: 6px;
+  display: grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent-strong);
+  font-size: 0.68rem; font-weight: 700;
+}
+.assistant-ref-name { flex: 1; min-width: 0; font-size: 0.82rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.assistant-ref-score {
+  flex: none; padding: 1px 7px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent-strong);
+  font-size: 0.7rem; font-variant-numeric: tabular-nums;
+}
+.assistant-ref-heading { font-size: 0.74rem; color: var(--text-faint); }
+.assistant-ref-snippet {
+  margin: 0; color: var(--text-dim); font-size: 0.78rem; line-height: 1.6;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+
+/* 使用工具：折叠组头部 + 卡片列表 */
+.assistant-tool-group { display: grid; gap: 8px; min-width: 0; }
+.assistant-tool-toggle {
+  display: inline-flex; align-items: center; gap: 7px;
+  justify-self: start; max-width: 100%;
+  padding: 5px 10px 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-soft);
+  color: var(--text-dim);
+  font-size: 0.8rem; font-weight: 500;
+  box-shadow: none;
+}
+.assistant-tool-toggle:hover { background: var(--bg-hover); color: var(--text); box-shadow: none; transform: none; }
+.assistant-tool-toggle-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.assistant-tool-toggle .assistant-send-spin { width: 13px; height: 13px; color: var(--accent); }
+.assistant-tool-list { display: grid; gap: 8px; min-width: 0; }
+.assistant-tool-list .assistant-tool { margin-top: 0; }
+
+/* 流式输出光标：跟随正文最后一个块 */
+.assistant-ai-body.is-streaming .assistant-rich > :last-child::after,
+.assistant-msg.is-live .assistant-rich > :last-child::after {
+  content: "";
+  display: inline-block;
+  width: 0.5em; height: 1em;
+  margin-left: 3px;
+  vertical-align: -0.15em;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: assistant-caret 0.9s steps(1) infinite;
+}
+@keyframes assistant-caret { 0%, 50% { opacity: 1; } 50.01%, 100% { opacity: 0; } }
+
+/* 悬浮窗内的紧凑版式 */
+.assistant-msg > * + * { margin-top: 8px; }
+.assistant-msg .assistant-think-head,
+.assistant-msg .assistant-tool-toggle { font-size: 0.76rem; padding: 4px 9px 4px 7px; }
+.assistant-msg .assistant-think-body { margin-top: 6px; padding-left: 10px; gap: 6px; }
+.assistant-msg .assistant-think-text { font-size: 0.8rem; max-height: 150px; }
+.assistant-msg .assistant-ref-list { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.assistant-msg .assistant-ref { padding: 8px 10px; }
+.assistant-msg .assistant-ref-snippet { -webkit-line-clamp: 2; }
+.assistant-msg .assistant-tool-group { margin-top: 8px; }
+
+@media (max-width: 860px) {
+  .assistant-ref-list { grid-template-columns: minmax(0, 1fr); }
+  .assistant-think-text { max-height: 180px; }
+}

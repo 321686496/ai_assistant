@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ActionConfirmView, AssistantMessage, AssistantSession } from "@/lib/assistant";
-import { Composer, EmptyThread, MessageItem, ThinkingIndicator } from "./AssistantParts";
+import { Composer, EmptyThread, MessageItem, type MessageLiveState } from "./AssistantParts";
 
 const DAY = 86400;
 
@@ -46,6 +46,9 @@ const FOCUSABLE =
 
 export interface AssistantStageProps {
   messages: AssistantMessage[];
+  /** 流式生成中的临时助手消息（无则为 null） */
+  liveMessage: AssistantMessage | null;
+  liveMeta: MessageLiveState | null;
   sessions: AssistantSession[];
   sessionsLoaded: boolean;
   sessionId: string;
@@ -67,6 +70,8 @@ export interface AssistantStageProps {
 
 export default function AssistantStage({
   messages,
+  liveMessage,
+  liveMeta,
   sessions,
   sessionsLoaded,
   sessionId,
@@ -88,6 +93,9 @@ export default function AssistantStage({
   const rootRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // 自增即让输入框重新聚焦：新对话、切换会话、点击推荐问法后都把光标交还输入框
+  const [focusTick, setFocusTick] = useState(0);
+  const focusComposer = () => setFocusTick((value) => value + 1);
 
   const groups = useMemo(() => sessionGroups(sessions), [sessions]);
 
@@ -97,7 +105,7 @@ export default function AssistantStage({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, sending, historyLoading, confirmResults]);
+  }, [messages, liveMessage, historyLoading, confirmResults]);
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     // 窄屏抽屉打开时，Esc 先收起抽屉，不直接还原整个对话
@@ -133,6 +141,14 @@ export default function AssistantStage({
     if (sending) return;
     onNewSession();
     setSidebarOpen(false);
+    focusComposer();
+  }
+
+  function handleSelectSession(id: string) {
+    if (sending) return;
+    onSelectSession(id);
+    setSidebarOpen(false);
+    focusComposer();
   }
 
   return (
@@ -211,10 +227,7 @@ export default function AssistantStage({
                       aria-current={active ? "true" : undefined}
                       disabled={sending}
                       title={item.title || "新对话"}
-                      onClick={() => {
-                        onSelectSession(item.id);
-                        setSidebarOpen(false);
-                      }}
+                      onClick={() => handleSelectSession(item.id)}
                     >
                       <span className="assistant-session-title">{item.title || "新对话"}</span>
                       <span className="assistant-session-time">
@@ -321,7 +334,12 @@ export default function AssistantStage({
                 正在加载对话…
               </p>
             ) : messages.length === 0 && !sending ? (
-              <EmptyThread onPick={onSend} />
+              <EmptyThread
+                onPick={(prompt) => {
+                  onSend(prompt);
+                  focusComposer();
+                }}
+              />
             ) : (
               <>
                 {messages.map((message) => (
@@ -335,7 +353,18 @@ export default function AssistantStage({
                     onJump={onJump}
                   />
                 ))}
-                {sending && <ThinkingIndicator avatar />}
+                {liveMessage && liveMeta && (
+                  <MessageItem
+                    key="live"
+                    message={liveMessage}
+                    live={liveMeta}
+                    variant="full"
+                    confirmingActionId={confirmingActionId}
+                    confirmResults={confirmResults}
+                    onConfirm={onConfirm}
+                    onJump={onJump}
+                  />
+                )}
               </>
             )}
             <div ref={bottomRef} />
@@ -350,7 +379,7 @@ export default function AssistantStage({
               onChange={onInputChange}
               onSend={onSend}
               sending={sending}
-              autoFocus
+              focusTick={focusTick}
             />
             <p className="assistant-composer-hint">
               Enter 发送 · Shift+Enter 换行 · 涉及配额的操作会先弹出确认卡片

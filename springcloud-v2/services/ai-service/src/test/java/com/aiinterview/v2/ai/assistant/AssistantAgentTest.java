@@ -14,9 +14,12 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.web.client.RestClient;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyDouble;
@@ -25,6 +28,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -161,5 +165,168 @@ class AssistantAgentTest {
         assertThat(reply.toolProtocol()).isEqualTo("PROMPT");
         assertThat(reply.content()).isEqualTo("直接回答，无需工具。");
         assertThat(reply.toolCalls().path("rounds").asInt()).isZero();
+    }
+
+    /** 记录流式回调顺序，便于断言「思考 → 工具 → 正文」的事件序列。 */
+    private static final class RecordingListener implements AssistantAgent.StreamListener {
+
+        private final List<String> events = new ArrayList<>();
+
+        @Override
+        public void onThinkingDelta(String delta) {
+            events.add("thinking:" + delta);
+        }
+
+        @Override
+        public void onContentDelta(String delta) {
+            events.add("content:" + delta);
+        }
+
+        @Override
+        public void onToolStart(int seq, String name, JsonNode arguments) {
+            events.add("tool_start:" + seq + ":" + name);
+        }
+
+        @Override
+        public void onToolEnd(JsonNode call) {
+            events.add("tool_end:" + call.path("seq").asInt() + ":" + call.path("name").asText());
+        }
+    }
+
+    @Test
+    void 流式原生模式按序回调思考工具与正文并落库思考与参考资料() throws Exception {
+        AiGateway gateway = mock(AiGateway.class);
+        AssistantTools tools = mock(AssistantTools.class);
+        AssistantAgent agent = new AssistantAgent(gateway, configWithKey("sk-test"), tools, MAPPER,
+                RestClient.builder());
+        ToolExecutionRequest request = ToolExecutionRequest.builder().id("call-1")
+                .name("search_knowledge").arguments("{\"query\":\"Java 线程池\"}").build();
+        JsonNode references = MAPPER.readTree(
+                "[{\"documentId\":\"d-1\",\"title\":\"Java 并发笔记\",\"snippet\":\"线程池参数\",\"score\":0.9}]");
+        when(tools.execute(eq("u-1"), eq("s-1"), eq("search_knowledge"), any()))
+                .thenReturn(new AssistantTools.ToolOutcome(true, "命中资料", "知识库命中 1 条",
+                        null, null, references));
+        when(gateway.chatWithToolsStream(anyList(), anyList(), any(), any()))
+                .thenAnswer(invocation -> {
+                    Consumer<String> onThinking = invocation.getArgument(3);
+                    onThinking.accept("先检索知识库");
+                    return AiMessage.from(List.of(request));
+                })
+                .thenAnswer(invocation -> {
+                    Consumer<String> onDelta = invocation.getArgument(2);
+                    Consumer<String> onThinking = invocation.getArgument(3);
+                    onThinking.accept("整理答案");
+                    onDelta.accept("线程池的");
+                    onDelta.accept("核心参数有 7 个。");
+                    return AiMessage.from("线程池的核心参数有 7 个。");
+                });
+        RecordingListener listener = new RecordingListener();
+
+        AssistantAgent.Reply reply = agent.replyStream("u-1", "s-1",
+                List.of(UserMessage.from("线程池有哪些参数")), "NATIVE", listener);
+
+        assertThat(reply.content()).isEqualTo("线程池的核心参数有 7 个。");
+        assertThat(listener.events).containsExactly(
+                "thinking:先检索知识库",
+                "tool_start:1:search_knowledge",
+                "tool_end:1:search_knowledge",
+                "thinking:整理答案",
+                "content:线程池的",
+                "content:核心参数有 7 个。");
+        JsonNode call = reply.toolCalls().path("calls").get(0);
+        assertThat(call.path("references").get(0).path("title").asText()).isEqualTo("Java 并发笔记");
+        assertThat(reply.toolCalls().path("thinking").asText()).contains("先检索知识库").contains("整理答案");
+        verify(gateway, never()).chatWithTools(anyList(), anyList());
+    }
+
+    @Test
+    void 流式失败且未执行工具时回退非流式且只补发一次正文() {
+        AiGateway gateway = mock(AiGateway.class);
+        AssistantTools tools = mock(AssistantTools.class);
+        AssistantAgent agent = new AssistantAgent(gateway, configWithKey("sk-test"), tools, MAPPER,
+                RestClient.builder());
+        when(gateway.chatWithToolsStream(anyList(), anyList(), any(), any()))
+                .thenThrow(new AiGateway.AiUnavailableException("stream is not supported"));
+        when(gateway.chatWithTools(anyList(), anyList())).thenReturn(AiMessage.from("回退回答"));
+        RecordingListener listener = new RecordingListener();
+
+        AssistantAgent.Reply reply = agent.replyStream("u-1", "s-1",
+                List.of(UserMessage.from("你好")), "NATIVE", listener);
+
+        assertThat(reply.content()).isEqualTo("回退回答");
+        assertThat(listener.events).containsExactly("content:回退回答");
+        verify(gateway, times(1)).chatWithTools(anyList(), anyList());
+    }
+
+    @Test
+    void 已执行工具后流式失败不回退重跑避免副作用重复() {
+        AiGateway gateway = mock(AiGateway.class);
+        AssistantTools tools = mock(AssistantTools.class);
+        AssistantAgent agent = new AssistantAgent(gateway, configWithKey("sk-test"), tools, MAPPER,
+                RestClient.builder());
+        ToolExecutionRequest request = ToolExecutionRequest.builder().id("call-1")
+                .name("get_application_status").arguments("{}").build();
+        when(gateway.chatWithToolsStream(anyList(), anyList(), any(), any()))
+                .thenAnswer(invocation -> AiMessage.from(List.of(request)))
+                .thenThrow(new AiGateway.AiUnavailableException("upstream broke"));
+        when(tools.execute(eq("u-1"), eq("s-1"), eq("get_application_status"), any()))
+                .thenReturn(new AssistantTools.ToolOutcome(true, "结果", "申请进度已获取", null, null));
+
+        assertThatThrownBy(() -> agent.replyStream("u-1", "s-1",
+                List.of(UserMessage.from("我的申请进度")), "NATIVE", new RecordingListener()))
+                .isInstanceOf(AiGateway.AiUnavailableException.class);
+        verify(gateway, never()).chatWithTools(anyList(), anyList());
+        verify(tools, times(1)).execute(eq("u-1"), eq("s-1"), eq("get_application_status"), any());
+    }
+
+    @Test
+    void 提示词协议流式时工具JSON不流给用户且普通回答增量下发() {
+        AiGateway gateway = mock(AiGateway.class);
+        AssistantTools tools = mock(AssistantTools.class);
+        AssistantAgent agent = new AssistantAgent(gateway, configWithKey("sk-test"), tools, MAPPER,
+                RestClient.builder());
+        when(tools.specifications()).thenReturn(List.of());
+        when(tools.execute(eq("u-1"), eq("s-1"), eq("get_application_status"), any()))
+                .thenReturn(new AssistantTools.ToolOutcome(true, "结果", "申请进度已获取", null, null));
+        String toolJson = "{\"tool_call\":{\"name\":\"get_application_status\",\"arguments\":{}}}";
+        when(gateway.chatStream(anyString(), anyString(), anyInt(), anyDouble(), any(), any(), any()))
+                .thenAnswer(invocation -> {
+                    Consumer<String> onDelta = invocation.getArgument(5);
+                    onDelta.accept(toolJson);
+                    return toolJson;
+                })
+                .thenAnswer(invocation -> {
+                    Consumer<String> onDelta = invocation.getArgument(5);
+                    onDelta.accept("你目前有");
+                    onDelta.accept(" 2 个申请。");
+                    return "你目前有 2 个申请。";
+                });
+        RecordingListener listener = new RecordingListener();
+
+        AssistantAgent.Reply reply = agent.replyStream("u-1", "s-1",
+                List.of(UserMessage.from("我有几个申请")), "PROMPT", listener);
+
+        assertThat(reply.content()).isEqualTo("你目前有 2 个申请。");
+        assertThat(listener.events).containsExactly(
+                "tool_start:1:get_application_status",
+                "tool_end:1:get_application_status",
+                "content:你目前有",
+                "content: 2 个申请。");
+    }
+
+    @Test
+    void 非流式原生调用把模型思考写入溯源() {
+        AiGateway gateway = mock(AiGateway.class);
+        AssistantTools tools = mock(AssistantTools.class);
+        AssistantAgent agent = new AssistantAgent(gateway, configWithKey("sk-test"), tools, MAPPER,
+                RestClient.builder());
+        when(gateway.chatWithTools(anyList(), anyList()))
+                .thenReturn(AiMessage.builder().text("直接回答").thinking("内部推理过程").build());
+
+        AssistantAgent.Reply reply = agent.reply("u-1", "s-1",
+                List.of(UserMessage.from("你好")), "NATIVE");
+
+        assertThat(reply.content()).isEqualTo("直接回答");
+        assertThat(reply.toolCalls().path("thinking").asText()).isEqualTo("内部推理过程");
     }
 }

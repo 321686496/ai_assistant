@@ -2,9 +2,15 @@ package com.aiinterview.v2.ai.assistant;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestClient;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 /** 工具注册表契约：8 个工具定义、高危拦截、参数校验与异常转文本（会话不中断）。 */
 class AssistantToolsTest {
@@ -75,5 +81,43 @@ class AssistantToolsTest {
 
         assertThat(outcome.ok()).isFalse();
         assertThat(outcome.modelResult()).startsWith("工具执行失败：");
+    }
+
+    @Test
+    void search_knowledge命中结果附带参考资料() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("http://localhost:8085/internal/knowledge/search"))
+                .andRespond(withSuccess("""
+                        {"success":true,"data":{"query":"Java 并发","mode":"hybrid","hits":[
+                          {"documentId":"d-1","documentName":"Java 并发笔记","heading":"线程池",
+                           "content":"线程池参数与拒绝策略是高频考点……","score":0.87,"source":"doc"},
+                          {"documentId":"d-2","documentName":"JVM 调优","heading":"G1",
+                           "content":"G1 回收流程……","score":0.62}
+                        ]}}
+                        """, MediaType.APPLICATION_JSON));
+        AssistantTools tools = new AssistantTools(mock(com.aiinterview.v2.common.feign.client.CareerInternalClient.class),
+                mock(com.aiinterview.v2.common.feign.client.QuestionInternalClient.class),
+                mock(com.aiinterview.v2.common.feign.client.InterviewInternalClient.class),
+                mock(AssistantActionService.class),
+                mock(com.aiinterview.v2.ai.career.RoundBriefingAgent.class),
+                new com.fasterxml.jackson.databind.ObjectMapper(), builder,
+                "http://localhost:8085", "test-token");
+
+        var outcome = tools.execute("u-1", "s-1", "search_knowledge",
+                AssistantToolsTestSupport.nodeWith("query", "Java 并发"));
+
+        assertThat(outcome.ok()).isTrue();
+        assertThat(outcome.summary()).contains("知识库命中 2 条").contains("《Java 并发笔记》");
+        assertThat(outcome.references()).isNotNull().hasSize(2);
+        var first = outcome.references().get(0);
+        assertThat(first.path("documentId").asText()).isEqualTo("d-1");
+        assertThat(first.path("title").asText()).isEqualTo("Java 并发笔记");
+        assertThat(first.path("heading").asText()).isEqualTo("线程池");
+        assertThat(first.path("snippet").asText()).contains("线程池参数");
+        assertThat(first.path("score").asDouble()).isEqualTo(0.87);
+        assertThat(first.path("source").asText()).isEqualTo("doc");
+        assertThat(outcome.references().get(1).path("source").asText()).isEqualTo("doc");
+        server.verify();
     }
 }
