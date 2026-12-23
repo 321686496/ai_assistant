@@ -38,10 +38,11 @@ class InternalClientsContractTest {
         FeignClient annotation = CareerInternalClient.class.getAnnotation(FeignClient.class);
         assertThat(annotation.name()).isEqualTo("career-service");
         assertThat(annotation.path()).isEqualTo("/internal/career");
-        // 计划④仅追加 applicationSummaries，计划①既有四方法签名不得变动
+        // 计划④追加 applicationSummaries；Coach/generate_briefing 追加
+        // applicationResumeProfile、company、attachBriefing；既有方法签名不得变动
         assertThat(methodNames(CareerInternalClient.class))
                 .containsExactlyInAnyOrder("position", "resumeProfile", "applicationStatus", "stats",
-                        "applicationSummaries");
+                        "applicationSummaries", "applicationResumeProfile", "company", "attachBriefing");
     }
 
     @Test

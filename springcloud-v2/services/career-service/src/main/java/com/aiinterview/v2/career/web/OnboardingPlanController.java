@@ -9,9 +9,13 @@ import com.aiinterview.v2.common.security.UserContext;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Map;
 
 /**
  * 入职计划端点：以 applicationId 定位（与申请一对一）。
@@ -37,5 +41,15 @@ public class OnboardingPlanController {
     public ApiResponse<OnboardingPlanView> update(@PathVariable String applicationId,
                                                   @RequestBody OnboardingPlanUpdateCommand command) {
         return ApiResponse.ok(planService.update(UserContext.requireUserId(), applicationId, command));
+    }
+
+    /**
+     * 手动生成/重新生成入职计划（支持可选 requestId 幂等重试）：
+     * 成功 {generated:true, plan:OnboardingPlanView, error:null}；AI 不可用仍 HTTP 200 返回 generated=false + error。
+     */
+    @PostMapping("/{applicationId}/generate")
+    public ApiResponse<Map<String, Object>> generate(@PathVariable String applicationId,
+                                                     @RequestParam(value = "requestId", required = false) String requestId) {
+        return ApiResponse.ok(planService.generateForApplication(UserContext.requireUserId(), applicationId, requestId));
     }
 }

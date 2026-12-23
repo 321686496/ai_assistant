@@ -201,7 +201,7 @@ function LiveContent() {
 
       {live.error && <div className="err">{live.error}</div>}
       {live.limitMessage && (
-        <div className="card" style={{ borderColor: "rgba(244,183,64,0.5)", marginBottom: 12, display: "flex", gap: 12, alignItems: "center" }}>
+        <div className="card" style={{ borderColor: "var(--amber)", marginBottom: 12, display: "flex", gap: 12, alignItems: "center" }}>
           <span>{live.limitMessage}</span>
           <button onClick={() => router.push("/billing")}>去升级</button>
         </div>

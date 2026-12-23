@@ -1,10 +1,15 @@
 package com.aiinterview.v2.career.web;
 
 import com.aiinterview.v2.career.service.CareerQueryService;
+import com.aiinterview.v2.career.service.RoundService;
 import com.aiinterview.v2.common.api.ApiResponse;
 import com.aiinterview.v2.common.error.BusinessException;
+import com.aiinterview.v2.common.feign.client.CareerInternalClient.CareerRoundBriefingCommand;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -22,9 +27,11 @@ import java.util.Map;
 public class InternalCareerController {
 
     private final CareerQueryService queryService;
+    private final RoundService roundService;
 
-    public InternalCareerController(CareerQueryService queryService) {
+    public InternalCareerController(CareerQueryService queryService, RoundService roundService) {
         this.queryService = queryService;
+        this.roundService = roundService;
     }
 
     /** CareerInternalClient#position：职位 + AI 解析结果（get_position 工具）。 */
@@ -62,6 +69,33 @@ public class InternalCareerController {
     public ApiResponse<List<Map<String, Object>>> applicationSummaries(
             @RequestParam(value = "userId", required = false) String userId) {
         return ApiResponse.ok(queryService.applicationSummaries(requireUserId(userId)));
+    }
+
+    /** CareerInternalClient#applicationResumeProfile：申请关联的简历档案（复用 resumeProfile 结构）。 */
+    @GetMapping("/applications/{applicationId}/resume-profile")
+    public ApiResponse<Map<String, Object>> applicationResumeProfile(
+            @PathVariable("applicationId") String applicationId,
+            @RequestParam(value = "userId", required = false) String userId) {
+        return ApiResponse.ok(queryService.applicationResumeProfile(requireUserId(userId), applicationId));
+    }
+
+    /** CareerInternalClient#company：公司信息（userId 归属校验）。 */
+    @GetMapping("/companies/{companyId}")
+    public ApiResponse<Map<String, Object>> company(@PathVariable("companyId") String companyId,
+                                                    @RequestParam(value = "userId", required = false) String userId) {
+        return ApiResponse.ok(queryService.company(requireUserId(userId), companyId));
+    }
+
+    /** CareerInternalClient#attachBriefing：内部写回轮次前情提纲（generate_briefing 工具）。 */
+    @PostMapping("/rounds/{roundId}/briefing")
+    public ApiResponse<Map<String, Object>> attachBriefing(@PathVariable("roundId") String roundId,
+                                                           @RequestBody CareerRoundBriefingCommand command) {
+        if (command == null) {
+            throw BusinessException.badRequest("EMPTY_COMMAND", "请求体不能为空");
+        }
+        String userId = requireUserId(command.userId());
+        JsonNode briefing = command.briefing();
+        return ApiResponse.ok(roundService.attachBriefing(userId, command.applicationId(), roundId, briefing));
     }
 
     /**

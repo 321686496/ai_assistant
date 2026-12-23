@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, get, patch } from "@/lib/api";
+import { ApiError, asRecord, get, patch, post } from "@/lib/api";
 import { errText } from "@/lib/format";
 import {
   ApplicationView, ChecklistItem, GoalKey, Goals, GoalStage, OnboardingPlanView,
-  normalizeApplications, normalizeOnboardingPlan, isoTime,
+  normalizeApplications, normalizeOnboardingPlan, isoTime, strOf,
 } from "@/lib/career";
 import { showToast } from "../components/Toast";
 import { Shell } from "../components/Shell";
@@ -47,6 +47,8 @@ function OnboardingContent() {
   const [draftChecklist, setDraftChecklist] = useState<ChecklistItem[]>([]);
   const [draftGoals, setDraftGoals] = useState<Goals>(emptyGoals());
   const [saving, setSaving] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   // 支持从 Offer 对比页 / 管道看板带 ?application= 预选
   useEffect(() => {
@@ -72,8 +74,9 @@ function OnboardingContent() {
   }, [apps, appId]);
 
   const loadPlan = useCallback(() => {
-    if (!appId) { setPlan(null); return; }
+    if (!appId) { setPlan(null); setLoadFailed(false); return; }
     setLoading(true);
+    setLoadFailed(false);
     setEditing(false);
     setPlan(null);
     get<unknown>(`/career/onboarding-plans/${appId}`)
@@ -81,11 +84,39 @@ function OnboardingContent() {
       .catch((e) => {
         setPlan(null);
         // 404 视为无计划（展示空态）；其他错误提示后可重试
-        if (!(e instanceof ApiError && e.status === 404)) showToast(errText(e), true);
+        if (!(e instanceof ApiError && e.status === 404)) {
+          setLoadFailed(true);
+          showToast(errText(e), true);
+        }
       })
       .finally(() => setLoading(false));
   }, [appId]);
   useEffect(loadPlan, [loadPlan]);
+
+  async function generatePlan() {
+    if (!appId || generating) return;
+    if (plan && !window.confirm("重新生成将覆盖当前入职计划内容，确定继续？")) return;
+    setGenerating(true);
+    try {
+      const body = asRecord(await post<unknown>(`/career/onboarding-plans/${appId}/generate`));
+      if (body.generated === true) {
+        const next = normalizeOnboardingPlan(body.plan);
+        if (next) {
+          setEditing(false);
+          setPlan(next);
+        } else {
+          loadPlan();
+        }
+        showToast("入职计划已生成");
+      } else {
+        showToast(strOf(body.error) || "AI 暂不可用，请稍后重试", true);
+      }
+    } catch (e) {
+      showToast(errText(e), true);
+    } finally {
+      setGenerating(false);
+    }
+  }
 
   function startEdit() {
     if (!plan) return;
@@ -145,6 +176,11 @@ function OnboardingContent() {
             ))}
           </select>
         </label>
+        {appId && !loading && !loadFailed && !editing && (
+          <button className="btn-sm" onClick={generatePlan} disabled={generating}>
+            {generating ? "AI 生成中…" : plan ? "重新生成" : "AI 生成计划"}
+          </button>
+        )}
         <span className="hint">提示：申请名称在管道页更易识别，此处展示 ID 前缀。</span>
       </div>
 

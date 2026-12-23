@@ -67,7 +67,7 @@ bash /opt/ai-interview-v2/deploy.sh <40位提交SHA>
 
 | 组件 | 位置 | 端口 |
 | --- | --- | --- |
-| PostgreSQL / Redis / RabbitMQ / Qdrant / Nacos | `59.80.19.88`（`deploy/infra/docker-compose.yml`） | 5432 / 6379 / 5672（15672 管理台）/ 6333、6334 / 8848（9848 为客户端 gRPC） |
+| PostgreSQL / Redis / RabbitMQ / Qdrant / Nacos | `59.80.19.88`（`deploy/infra/docker-compose.yml`） | 5432 / 6379 / 5672（15672 管理台）/ 6333、6334 / 8848（9848 为客户端 gRPC）/ 18081（Nacos 控制台，映射容器内 8080） |
 | knowledge-service / payment-service | `59.80.19.88`（`deploy/infra/docker-compose.services.yml`） | 8085 / 8087 |
 | MinIO / 其余业务服务 / Caddy | `59.80.19.15` | 内部 + 18080 |
 
@@ -80,6 +80,17 @@ cd /opt/ai-interview-v2-infra
 docker compose --env-file .env up -d                                        # 中间件 + Nacos
 docker compose -f docker-compose.services.yml --env-file .env up -d         # 迁出的两个微服务
 ```
+
+### Nacos 控制台访问
+
+Nacos 3.x 的控制台与 8848 主端口解耦，容器内监听 8080。云服务器 80/443/8080 属备案管控端口，
+因此宿主机映射为 **18081**：
+
+- 控制台地址：`http://59.80.19.88:18081/`（Nacos 3.x 控制台根路径是 `/`，访问 `/nacos` 会报 500）
+- 账号密码：中间件机 `/opt/ai-interview-v2-infra/.env` 中的 `NACOS_USERNAME` / `NACOS_PASSWORD`
+- 云安全组需放行 TCP 18081，源地址只填管理员办公 IP，不要 `0.0.0.0/0`
+- 中间件机 `DOCKER-USER` 链（`firewall.sh`）需同步放行管理员 IP 到 18081，并重启 `infra-firewall.service`
+- 端口可用 `.env` 的 `NACOS_CONSOLE_PORT` 调整，容器内 8080 不变
 
 ### 跨机注册与调用
 
@@ -102,7 +113,7 @@ bash /opt/ai-interview-v2/src/springcloud-v2/deploy/infra/sync-services.sh [标�
 
 ### 安全约束（两台机器不在同一内网，只能走公网）
 
-1. 云安全组只对业务机放行中间件端口，源地址 `59.80.19.15/32`；反向只对中间件机放行 8082 / 8084，源地址 `59.80.19.88/32`。
+1. 云安全组只对业务机放行中间件端口，源地址 `59.80.19.15/32`；反向只对中间件机放行 8082 / 8084，源地址 `59.80.19.88/32`；Nacos 控制台 18081 仅对管理员办公 IP 放行。
 2. 机器上用 `DOCKER-USER` 链再兜一层，`infra-firewall.service` 开机自动重放规则（脚本 `/opt/ai-interview-v2-infra/firewall.sh`）。规则必须用 `-i <公网网卡>` 限定来源接口，否则会连容器之间的访问一起拦掉。
 3. 数据库账号密码、`JWT_SECRET`、`GATEWAY_SIGNATURE_SECRET`、`INTERNAL_TOKEN`、`NACOS_*` 在两台机器的 `.env` 中必须完全一致。
 

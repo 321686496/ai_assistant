@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 
 import java.time.Instant;
@@ -34,6 +36,29 @@ public interface CareerInternalClient {
     /** 管道只读统计（申请状态分布等），admin 后台消费，无需 userId。 */
     @GetMapping("/stats")
     ApiResponse<Map<String, Object>> stats();
+
+    /** 申请关联简历档案（Coach 简历驱动参考回答、智能体 generate_briefing 取 resumeProfile）。 */
+    @GetMapping("/applications/{applicationId}/resume-profile")
+    ApiResponse<CareerResumeProfilePayload> applicationResumeProfile(@PathVariable("applicationId") String applicationId,
+                                                                     @RequestParam("userId") String userId);
+
+    /** 公司信息（generate_briefing 取公司上下文）。 */
+    @GetMapping("/companies/{companyId}")
+    ApiResponse<CareerCompanyPayload> company(@PathVariable("companyId") String companyId,
+                                              @RequestParam("userId") String userId);
+
+    /** 内部写回轮次前情提纲（generate_briefing 生成后落库，等价用户侧 briefing 的落库动作）。 */
+    @PostMapping("/rounds/{roundId}/briefing")
+    ApiResponse<Map<String, Object>> attachBriefing(@PathVariable("roundId") String roundId,
+                                                    @RequestBody CareerRoundBriefingCommand command);
+
+    /** 内部写回轮次提纲命令：userId 显式指定归属，applicationId 用于校验轮次归属。 */
+    record CareerRoundBriefingCommand(String userId, String applicationId, JsonNode briefing) {
+    }
+
+    /** 公司信息（name/industry/size/website 可能为空串）。 */
+    record CareerCompanyPayload(String id, String name, String industry, String size, String website) {
+    }
 
     /**
      * 全部申请摘要列表（计划④ get_application_status 工具不传 applicationId 时消费），

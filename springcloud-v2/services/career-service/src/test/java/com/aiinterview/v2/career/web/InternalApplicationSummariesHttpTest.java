@@ -1,6 +1,7 @@
 package com.aiinterview.v2.career.web;
 
 import com.aiinterview.v2.career.service.CareerQueryService;
+import com.aiinterview.v2.career.service.RoundService;
 import com.aiinterview.v2.common.web.GlobalExceptionHandler;
 import com.aiinterview.v2.common.web.InternalAuthFilter;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -45,6 +46,7 @@ class InternalApplicationSummariesHttpTest {
     @LocalServerPort int port;
     @Autowired ObjectMapper mapper;
     @MockitoBean CareerQueryService queryService;
+    @MockitoBean RoundService roundService;
     private final HttpClient http = HttpClient.newHttpClient();
 
     private static Map<String, Object> summary(String id, String status, String company, String title,
@@ -136,8 +138,9 @@ class InternalApplicationSummariesHttpTest {
         }
 
         @Bean
-        InternalCareerController internalCareerController(CareerQueryService queryService) {
-            return new InternalCareerController(queryService);
+        InternalCareerController internalCareerController(CareerQueryService queryService,
+                                                         RoundService roundService) {
+            return new InternalCareerController(queryService, roundService);
         }
     }
 }

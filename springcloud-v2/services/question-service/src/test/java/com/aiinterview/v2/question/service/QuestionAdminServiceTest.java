@@ -88,6 +88,67 @@ class QuestionAdminServiceTest {
     }
 
     @Test
+    void 已下架题目可重新发布且保留首次publishedAt() throws Exception {
+        Question question = Question.create("q-1", "admin-1", "t", "c",
+                QuestionType.CONCEPT, "通用", Difficulty.MEDIUM, List.of(), "a", QuestionStatus.PUBLISHED);
+        java.time.Instant firstPublishedAt = question.getPublishedAt();
+        question.disable();
+        assertThat(question.getStatus()).isEqualTo(QuestionStatus.DISABLED);
+        Thread.sleep(2);
+        when(questionRepository.findById("q-1")).thenReturn(Optional.of(question));
+
+        service.publish("q-1");
+
+        assertThat(question.getStatus()).isEqualTo(QuestionStatus.PUBLISHED);
+        assertThat(question.getPublishedAt()).isEqualTo(firstPublishedAt);
+        verify(questionRepository).save(question);
+    }
+
+    @Test
+    void 草稿直接发布并记录publishedAt() {
+        Question question = Question.create("q-2", "admin-1", "t", "c",
+                QuestionType.CONCEPT, "通用", Difficulty.MEDIUM, List.of(), "a", QuestionStatus.DRAFT);
+        when(questionRepository.findById("q-2")).thenReturn(Optional.of(question));
+
+        service.publish("q-2");
+
+        assertThat(question.getStatus()).isEqualTo(QuestionStatus.PUBLISHED);
+        assertThat(question.getPublishedAt()).isNotNull();
+    }
+
+    @Test
+    void 更新传空字符串清空可选文本字段_tags传空数组清空_空type难度保持原值() {
+        Question question = Question.create("q-1", "admin-1", "旧标题", "旧内容",
+                QuestionType.CONCEPT, "通用", Difficulty.EASY, List.of("旧标签"), "旧答案", QuestionStatus.DRAFT);
+        when(questionRepository.findById("q-1")).thenReturn(Optional.of(question));
+
+        service.update("q-1", new QuestionCommand("新标题", "", "", "", "", List.of(), "", null));
+
+        assertThat(question.getTitle()).isEqualTo("新标题");
+        assertThat(question.getContent()).isEmpty();
+        assertThat(question.getCategory()).isEmpty();
+        assertThat(question.getReferenceAnswer()).isEmpty();
+        assertThat(question.tagList()).isEmpty();
+        assertThat(question.getType()).isEqualTo(QuestionType.CONCEPT);
+        assertThat(question.getDifficulty()).isEqualTo(Difficulty.EASY);
+    }
+
+    @Test
+    void 更新空白标题被忽略且null字段保持原值() {
+        Question question = Question.create("q-1", "admin-1", "旧标题", "旧内容",
+                QuestionType.CONCEPT, "通用", Difficulty.EASY, List.of("旧标签"), "旧答案", QuestionStatus.DRAFT);
+        when(questionRepository.findById("q-1")).thenReturn(Optional.of(question));
+
+        service.update("q-1", new QuestionCommand("   ", null, null, null, null, null, null, null));
+
+        assertThat(question.getTitle()).isEqualTo("旧标题");
+        assertThat(question.getContent()).isEqualTo("旧内容");
+        assertThat(question.getCategory()).isEqualTo("通用");
+        assertThat(question.getReferenceAnswer()).isEqualTo("旧答案");
+        assertThat(question.tagList()).containsExactly("旧标签");
+    }
+
+    @Test
     void view组装未授权时参考答案为空() {
         Question question = Question.create("q-1", "admin-1", "t", "c",
                 QuestionType.CONCEPT, "通用", Difficulty.MEDIUM, List.of("tag"), "参考答案", QuestionStatus.PUBLISHED);

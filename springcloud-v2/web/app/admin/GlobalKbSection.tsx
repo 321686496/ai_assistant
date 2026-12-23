@@ -113,7 +113,7 @@ export default function GlobalKbSection() {
             </span>
           </div>
           <div className="hint" style={{ marginTop: 6 }}>
-            {fmtSize(doc.sizeBytes)} · {doc.chunkCount} 个分块 · {doc.error && <span style={{ color: "red" }}>{doc.error}</span>}
+            {fmtSize(doc.sizeBytes)} · {doc.chunkCount} 个分块 · {doc.error && <span style={{ color: "var(--red)" }}>{doc.error}</span>}
           </div>
           <div style={{ marginTop: 10 }}>
             <button className="btn-sm" onClick={() => remove(doc)}>删除</button>

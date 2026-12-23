@@ -14,6 +14,7 @@ import com.aiinterview.v2.career.repository.InterviewRoundRepository;
 import com.aiinterview.v2.career.repository.OfferRepository;
 import com.aiinterview.v2.career.repository.PositionRepository;
 import com.aiinterview.v2.career.repository.ResumeRepository;
+import com.aiinterview.v2.common.error.BusinessException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
@@ -89,6 +90,30 @@ public class CareerQueryService {
         payload.put("filename", resume.getFilename());
         payload.put("status", resume.getStatus().name());
         payload.put("profile", parseOrNull(resume.getProfileJson()));
+        return payload;
+    }
+
+    /** 申请关联简历档案（复用 resumeProfile 结构），供 Coach / generate_briefing 使用。 */
+    @Transactional(readOnly = true)
+    public Map<String, Object> applicationResumeProfile(String userId, String applicationId) {
+        Application application = applicationService.requireOwned(userId, applicationId);
+        if (application.getResumeId() == null || application.getResumeId().isBlank()) {
+            throw BusinessException.notFound("RESUME_NOT_FOUND", "申请未关联简历");
+        }
+        return resumeProfile(userId, application.getResumeId());
+    }
+
+    /** 公司信息（按 userId 归属校验），供 generate_briefing 组装公司上下文。 */
+    @Transactional(readOnly = true)
+    public Map<String, Object> company(String userId, String companyId) {
+        Company company = companies.findByIdAndUserId(companyId, userId)
+                .orElseThrow(() -> BusinessException.notFound("COMPANY_NOT_FOUND", "公司不存在"));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("id", company.getId());
+        payload.put("name", company.getName());
+        payload.put("industry", company.getIndustry());
+        payload.put("size", company.getSize());
+        payload.put("website", company.getWebsite());
         return payload;
     }
 

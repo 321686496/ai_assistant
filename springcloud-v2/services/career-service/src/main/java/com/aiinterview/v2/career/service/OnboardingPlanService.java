@@ -93,6 +93,45 @@ public class OnboardingPlanService {
         return body;
     }
 
+    /**
+     * 入职计划页手动生成/重入口：applicationId 归属校验 → 取该申请最新未删除 Offer →
+     * 扣 onboardingPlan 配额调用 AI → 落库/覆盖刷新 generatedAt。
+     * AI 不可用仍 HTTP 200 返回 generated=false + error（额度由 CareerAiGateway 退款）。
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Map<String, Object> generateForApplication(String userId, String applicationId, String requestId) {
+        Application application = applicationService.requireOwned(userId, applicationId);
+        Offer offer = offers.findByApplicationIdAndDeletedFalseOrderByReceivedAtDesc(applicationId).stream()
+                .findFirst()
+                .orElseThrow(() -> BusinessException.notFound("OFFER_NOT_FOUND", "Offer 不存在"));
+        JsonNode positionAnalysis = positionService.analysisNode(userId, application.getPositionId());
+        CareerAiGateway.AiCallResult result = aiGateway.call(userId, QuotaKeys.ONBOARDING_PLAN,
+                "onboarding-plan", applicationId, requestId, "入职计划生成",
+                () -> unwrap(aiCareerClient.onboardingPlan(new OnboardingPlanCommand(userId, offer.getId(),
+                        offerPayload(offer), positionAnalysis))));
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (result.generated() && result.payload() != null && !result.payload().isNull()) {
+            String checklist = payloadField(result.payload(), "checklist", "[]");
+            String goals = payloadField(result.payload(), "goals", "{}");
+            OnboardingPlan existing = plans.findByApplicationId(applicationId).orElse(null);
+            OnboardingPlan plan;
+            if (existing != null) {
+                existing.regenerate(checklist, goals);
+                plan = existing;
+            } else {
+                plan = OnboardingPlan.create(UUID.randomUUID().toString(), applicationId, checklist, goals);
+            }
+            body.put("generated", true);
+            body.put("plan", toView(plans.save(plan)));
+            body.put("error", null);
+        } else {
+            body.put("generated", false);
+            body.put("plan", null);
+            body.put("error", result.error() == null ? AI_UNAVAILABLE : result.error());
+        }
+        return body;
+    }
+
     @Transactional(readOnly = true)
     public OnboardingPlanView get(String userId, String applicationId) {
         applicationService.requireOwned(userId, applicationId);

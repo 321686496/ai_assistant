@@ -97,12 +97,12 @@ function QuestionsSection() {
     const tagList = form.tags.split(/[,，]/).map((t) => t.trim()).filter(Boolean);
     const body = {
       title: form.title.trim(),
-      content: form.content.trim() || undefined,
+      content: form.content.trim(),
       type: form.type,
-      category: form.category.trim() || undefined,
+      category: form.category.trim(),
       difficulty: form.difficulty,
-      tags: tagList.length ? tagList : undefined,
-      referenceAnswer: form.referenceAnswer.trim() || undefined,
+      tags: tagList,
+      referenceAnswer: form.referenceAnswer.trim(),
       status: form.status,
     };
     setBusy(true);
@@ -225,9 +225,7 @@ function QuestionsSection() {
               <td>
                 <div style={{ display: "flex", gap: 6 }}>
                   <button className="ghost btn-sm" onClick={() => openEdit(q)}>编辑</button>
-                  {q.status !== "DISABLED" && (
-                    <button className="ghost btn-sm" onClick={() => toggleStatus(q)}>{q.status === "PUBLISHED" ? "下架" : "发布"}</button>
-                  )}
+                  <button className="ghost btn-sm" onClick={() => toggleStatus(q)}>{q.status === "PUBLISHED" ? "下架" : "发布"}</button>
                   <button className="ghost btn-sm" onClick={() => remove(q)}>删除</button>
                 </div>
               </td>

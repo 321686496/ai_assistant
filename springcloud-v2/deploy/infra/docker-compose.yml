@@ -88,6 +88,11 @@ services:
     ports:
       - "${NACOS_PORT:-8848}:8848"
       - "${NACOS_GRPC_PORT:-9848}:9848"
+      # Nacos 3.x 控制台在容器内独立监听 8080；8080/443 属备案管控端口，
+      # 宿主机映射到高位端口 18081，控制台入口 http://59.80.19.88:18081/
+      # 注意 Nacos 3.x 控制台根路径是 /，旧的 /nacos 会 500
+      # 仅允许管理员 IP 访问（安全组 + DOCKER-USER 双重限制，见 deploy/README.md）
+      - "${NACOS_CONSOLE_PORT:-18081}:8080"
     volumes:
       - nacos_data:/home/nacos/data
     healthcheck:

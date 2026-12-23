@@ -157,6 +157,35 @@ public class RoundService {
         return body;
     }
 
+    /**
+     * 内部写回前情提纲（智能体 generate_briefing 生成后落库）：
+     * userId 显式归属校验，轮次取消不可写回，空提纲 400。
+     */
+    @Transactional
+    public Map<String, Object> attachBriefing(String userId, String applicationId, String roundId, JsonNode briefing) {
+        if (applicationId == null || applicationId.isBlank()) {
+            throw BusinessException.badRequest("EMPTY_APPLICATION_ID", "applicationId 不能为空");
+        }
+        if (briefing == null || briefing.isNull()) {
+            throw BusinessException.badRequest("EMPTY_BRIEFING", "提纲内容不能为空");
+        }
+        applicationService.requireOwned(userId, applicationId);
+        InterviewRound round = requireOwned(applicationId, roundId);
+        if (round.getStatus() == RoundStatus.CANCELLED) {
+            throw BusinessException.conflict("ILLEGAL_TRANSITION", "轮次已取消，无法写回提纲");
+        }
+        try {
+            round.attachBriefing(objectMapper.writeValueAsString(briefing));
+        } catch (Exception e) {
+            throw BusinessException.badRequest("BRIEFING_SERIALIZE_FAILED", "提纲序列化失败：" + e.getMessage());
+        }
+        rounds.save(round);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("roundId", round.getId());
+        body.put("briefing", briefing);
+        return body;
+    }
+
     /** Feign 响应拆包：success=false 时按 AI 失败处理（网关会降级为 generated=false）。 */
     private JsonNode unwrap(ApiResponse<JsonNode> response) {
         if (response == null || !response.success()) {

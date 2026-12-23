@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth";
 import { Logo } from "./components/Logo";
@@ -39,8 +38,19 @@ export default function LandingPage() {
             </div>
           </div>
           <figure className="land-portrait">
-            <div className="land-portrait-frame">
-              <Image src="/interview-hero.jpg" alt="在笔记本电脑前准备面试" fill priority sizes="(max-width: 760px) 100vw, 48vw" />
+            <div className="land-portrait-frame land-decor" role="img" aria-label="模拟面试实时转写与参考答案界面示意">
+              <span className="land-decor-grid" aria-hidden="true" />
+              <span className="land-decor-orb" aria-hidden="true" />
+              <span className="land-decor-badge" aria-hidden="true">
+                <Logo size={18} />
+                <span>AI 实时转写</span>
+              </span>
+              <span className="land-decor-card land-decor-card-a" aria-hidden="true">
+                <i /><i /><i />
+              </span>
+              <span className="land-decor-card land-decor-card-b" aria-hidden="true">
+                <i /><i />
+              </span>
             </div>
             <figcaption className="land-caption">
               <span className="land-caption-icon" aria-hidden="true"><Logo /></span>

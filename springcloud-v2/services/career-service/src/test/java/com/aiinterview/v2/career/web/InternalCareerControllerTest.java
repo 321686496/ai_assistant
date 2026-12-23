@@ -17,6 +17,7 @@ import com.aiinterview.v2.career.service.ApplicationService;
 import com.aiinterview.v2.career.service.CareerQueryService;
 import com.aiinterview.v2.career.service.PositionService;
 import com.aiinterview.v2.career.service.ResumeService;
+import com.aiinterview.v2.career.service.RoundService;
 import com.aiinterview.v2.common.api.ApiResponse;
 import com.aiinterview.v2.common.error.BusinessException;
 import com.aiinterview.v2.common.feign.client.CareerInternalClient;
@@ -44,6 +45,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 
@@ -171,19 +173,72 @@ class InternalCareerControllerTest {
                 "resumeProfile", "/resumes/{resumeId}/profile",
                 "applicationStatus", "/applications/{applicationId}/status",
                 "stats", "/stats",
-                "applicationSummaries", "/application-summaries");
+                "applicationSummaries", "/application-summaries",
+                "applicationResumeProfile", "/applications/{applicationId}/resume-profile",
+                "company", "/companies/{companyId}",
+                "attachBriefing", "/rounds/{roundId}/briefing");
         for (Method client : CareerInternalClient.class.getDeclaredMethods()) {
             Method controller = controllerMethod(client.getName());
             assertThat(controller).as("控制器缺少方法 " + client.getName()).isNotNull();
-            // 服务端路由必须与客户端声明的路径模板完全一致
-            assertThat(controller.getAnnotation(GetMapping.class).value())
-                    .containsExactly(client.getAnnotation(GetMapping.class).value()[0])
+            // 服务端路由必须与客户端声明的路径模板完全一致（GET/POST 均校验）
+            assertThat(route(controller))
+                    .containsExactly(route(client)[0])
                     .containsExactly(expectedPaths.get(client.getName()));
             assertThat(pathVariables(controller)).isEqualTo(pathVariables(client));
             assertThat(requestParams(controller)).isEqualTo(requestParams(client));
         }
         // stats 无 userId：全局口径
         assertThat(requestParams(clientMethod("stats"))).isEmpty();
+    }
+
+    @Test
+    void 申请关联简历档案与公司查询接口() throws Exception {
+        Map<String, Object> profile = new LinkedHashMap<>();
+        profile.put("name", "张三");
+        Map<String, Object> resumePayload = new LinkedHashMap<>();
+        resumePayload.put("id", "r-1");
+        resumePayload.put("userId", USER_ID);
+        resumePayload.put("version", 2);
+        resumePayload.put("filename", "resume.pdf");
+        resumePayload.put("status", "READY");
+        resumePayload.put("profile", profile);
+        when(queryService.applicationResumeProfile(USER_ID, "a-1")).thenReturn(resumePayload);
+
+        HttpResponse<String> resumeResponse =
+                get("/internal/career/applications/a-1/resume-profile?userId=" + USER_ID, TOKEN);
+        assertThat(resumeResponse.statusCode()).isEqualTo(200);
+        assertThat(mapper.readTree(resumeResponse.body()).at("/data/profile/name").asText()).isEqualTo("张三");
+
+        Map<String, Object> companyPayload = new LinkedHashMap<>();
+        companyPayload.put("id", "c-1");
+        companyPayload.put("name", "字节");
+        companyPayload.put("industry", "互联网");
+        companyPayload.put("size", "1000+");
+        companyPayload.put("website", "https://example.com");
+        when(queryService.company(USER_ID, "c-1")).thenReturn(companyPayload);
+
+        HttpResponse<String> companyResponse = get("/internal/career/companies/c-1?userId=" + USER_ID, TOKEN);
+        assertThat(companyResponse.statusCode()).isEqualTo(200);
+        var companyJson = mapper.readTree(companyResponse.body());
+        assertThat(companyJson.at("/data/name").asText()).isEqualTo("字节");
+        assertThat(companyJson.at("/data/industry").asText()).isEqualTo("互联网");
+    }
+
+    @Test
+    void 内部写回轮次提纲需要令牌与userId() throws Exception {
+        RoundService roundService = mock(RoundService.class);
+        CareerQueryService queryServiceMock = mock(CareerQueryService.class);
+        InternalCareerController controller = new InternalCareerController(queryServiceMock, roundService);
+        CareerInternalClient.CareerRoundBriefingCommand command = new CareerInternalClient.CareerRoundBriefingCommand(
+                USER_ID, "a-1", mapper.readTree("{\"topics\":[\"算法\"]}"));
+        when(roundService.attachBriefing(USER_ID, "a-1", "rd-1", command.briefing()))
+                .thenReturn(Map.of("roundId", "rd-1"));
+
+        assertThat(controller.attachBriefing("rd-1", command).data()).containsEntry("roundId", "rd-1");
+        assertThatThrownBy(() -> controller.attachBriefing("rd-1",
+                new CareerInternalClient.CareerRoundBriefingCommand("", "a-1", command.briefing())))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("code", "USER_REQUIRED");
     }
 
     @Test
@@ -238,6 +293,18 @@ class InternalCareerControllerTest {
         Offer offer = Offer.create("o-1", "a-1", "30k", "4m", "0.1%", "", "北京",
                 Instant.parse("2026-12-08T02:00:00Z"), null);
         when(offers.findByApplicationIdAndDeletedFalseOrderByReceivedAtDesc("a-1")).thenReturn(List.of(offer));
+
+        Map<String, Object> appResumePayload = service.applicationResumeProfile(USER_ID, "a-1");
+        assertThat(appResumePayload.keySet()).containsExactly("id", "userId", "version", "filename", "status", "profile");
+        CareerResumeProfilePayload appResumeView =
+                mapper.convertValue(appResumePayload, CareerResumeProfilePayload.class);
+        assertThat(appResumeView.profile().path("name").asText()).isEqualTo("张三");
+
+        Map<String, Object> companyInfoPayload = service.company(USER_ID, "c-1");
+        assertThat(companyInfoPayload.keySet()).containsExactly("id", "name", "industry", "size", "website");
+        CareerInternalClient.CareerCompanyPayload companyView =
+                mapper.convertValue(companyInfoPayload, CareerInternalClient.CareerCompanyPayload.class);
+        assertThat(companyView.name()).isEqualTo("字节");
 
         Map<String, Object> statusPayload = service.applicationStatus(USER_ID, "a-1");
         assertThat(statusPayload.keySet()).containsExactly("id", "status", "expectedSalary", "appliedAt",
@@ -316,6 +383,15 @@ class InternalCareerControllerTest {
                 .filter(method -> method.getName().equals(name)).findFirst().orElse(null);
     }
 
+    private String[] route(Method method) {
+        GetMapping get = method.getAnnotation(GetMapping.class);
+        if (get != null) {
+            return get.value();
+        }
+        PostMapping post = method.getAnnotation(PostMapping.class);
+        return post == null ? new String[0] : post.value();
+    }
+
     private List<String> pathVariables(Method method) {
         return Arrays.stream(method.getParameters())
                 .map(param -> param.getAnnotation(PathVariable.class))
@@ -345,7 +421,7 @@ class InternalCareerControllerTest {
         }
 
         @Bean InternalCareerController internalCareerController(CareerQueryService queryService) {
-            return new InternalCareerController(queryService);
+            return new InternalCareerController(queryService, mock(RoundService.class));
         }
     }
 }

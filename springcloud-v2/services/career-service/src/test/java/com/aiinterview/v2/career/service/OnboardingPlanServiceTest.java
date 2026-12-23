@@ -127,6 +127,95 @@ class OnboardingPlanServiceTest {
     }
 
     @Test
+    void generateForApplication成功落库并可被get读到() {
+        when(applicationService.requireOwned(USER_ID, "a-2")).thenReturn(
+                Application.create("a-2", USER_ID, "c-1", "p-1", "r-1", null, null));
+        when(offers.findByApplicationIdAndDeletedFalseOrderByReceivedAtDesc("a-2")).thenReturn(java.util.List.of(
+                Offer.create("o-2", "a-2", "30k", null, null, null, null, null, null)));
+        when(plans.findByApplicationId("a-2")).thenReturn(Optional.empty());
+        var payload = mapper.createObjectNode();
+        payload.putArray("checklist").add("签合同");
+        payload.putObject("goals").putArray("day60").add("独立负责模块");
+        when(aiGateway.call(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new CareerAiGateway.AiCallResult(true, payload, null));
+        when(plans.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        Map<String, Object> result = planService.generateForApplication(USER_ID, "a-2", "rid-g1");
+
+        assertThat(result.get("generated")).isEqualTo(Boolean.TRUE);
+        assertThat(result).containsKey("error");
+        org.assertj.core.api.Assertions.assertThat((Object) result.get("error")).isNull();
+        OnboardingPlanView view = (OnboardingPlanView) result.get("plan");
+        assertThat(view.applicationId()).isEqualTo("a-2");
+        assertThat(view.checklist().at("/0").asText()).isEqualTo("签合同");
+        assertThat(view.goals().at("/day60/0").asText()).isEqualTo("独立负责模块");
+        assertThat(view.generatedAt()).isNotNull();
+        verify(plans).save(any(OnboardingPlan.class));
+    }
+
+    @Test
+    void generateForApplication已有计划时再生成覆盖并刷新generatedAt() throws Exception {
+        when(applicationService.requireOwned(USER_ID, "a-2")).thenReturn(
+                Application.create("a-2", USER_ID, "c-1", "p-1", null, null, null));
+        when(offers.findByApplicationIdAndDeletedFalseOrderByReceivedAtDesc("a-2")).thenReturn(java.util.List.of(
+                Offer.create("o-2", "a-2", "30k", null, null, null, null, null, null)));
+        OnboardingPlan existing = OnboardingPlan.create("op-old", "a-2", "[\"旧\"]", "{}");
+        java.time.Instant oldGeneratedAt = existing.getGeneratedAt();
+        Thread.sleep(2);
+        when(plans.findByApplicationId("a-2")).thenReturn(Optional.of(existing));
+        var payload = mapper.createObjectNode();
+        payload.putArray("checklist").add("新清单");
+        payload.putObject("goals");
+        when(aiGateway.call(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new CareerAiGateway.AiCallResult(true, payload, null));
+        when(plans.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        Map<String, Object> result = planService.generateForApplication(USER_ID, "a-2", null);
+
+        assertThat(result.get("generated")).isEqualTo(Boolean.TRUE);
+        OnboardingPlanView view = (OnboardingPlanView) result.get("plan");
+        assertThat(view.id()).isEqualTo("op-old");
+        assertThat(view.checklist().at("/0").asText()).isEqualTo("新清单");
+        assertThat(view.generatedAt()).isAfter(oldGeneratedAt);
+        verify(plans).save(existing);
+    }
+
+    @Test
+    void generateForApplicationAI降级返回generatedFalse且不落库() {
+        when(applicationService.requireOwned(USER_ID, "a-2")).thenReturn(
+                Application.create("a-2", USER_ID, "c-1", "p-1", null, null, null));
+        when(offers.findByApplicationIdAndDeletedFalseOrderByReceivedAtDesc("a-2")).thenReturn(java.util.List.of(
+                Offer.create("o-2", "a-2", "30k", null, null, null, null, null, null)));
+        when(aiGateway.call(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new CareerAiGateway.AiCallResult(false, null, "AI 服务暂不可用，可稍后重试"));
+
+        Map<String, Object> result = planService.generateForApplication(USER_ID, "a-2", "rid-g2");
+
+        assertThat(result.get("generated")).isEqualTo(Boolean.FALSE);
+        assertThat(result).containsKey("plan");
+        org.assertj.core.api.Assertions.assertThat((Object) result.get("plan")).isNull();
+        assertThat(result.get("error")).isEqualTo("AI 服务暂不可用，可稍后重试");
+        verify(plans, never()).save(any(OnboardingPlan.class));
+        verify(aiGateway).call(org.mockito.ArgumentMatchers.eq(USER_ID),
+                org.mockito.ArgumentMatchers.eq(com.aiinterview.v2.common.quota.QuotaKeys.ONBOARDING_PLAN),
+                org.mockito.ArgumentMatchers.eq("onboarding-plan"),
+                org.mockito.ArgumentMatchers.eq("a-2"),
+                org.mockito.ArgumentMatchers.eq("rid-g2"),
+                org.mockito.ArgumentMatchers.anyString(), any());
+    }
+
+    @Test
+    void generateForApplication申请不存在时404且不扣配额() {
+        when(applicationService.requireOwned(USER_ID, "a-404"))
+                .thenThrow(BusinessException.notFound("APPLICATION_NOT_FOUND", "申请不存在"));
+
+        assertThatThrownBy(() -> planService.generateForApplication(USER_ID, "a-404", null))
+                .isInstanceOfSatisfying(BusinessException.class, e ->
+                        assertThat(e.getCode()).isEqualTo("APPLICATION_NOT_FOUND"));
+        verify(aiGateway, never()).call(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
     void 申请不存在时404() {
         when(plans.findByApplicationId("a-404")).thenReturn(Optional.empty());
         when(applicationService.requireOwned(USER_ID, "a-404"))
