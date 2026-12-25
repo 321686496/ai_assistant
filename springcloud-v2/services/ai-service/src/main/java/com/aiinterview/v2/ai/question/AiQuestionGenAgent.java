@@ -56,9 +56,12 @@ public class AiQuestionGenAgent {
     private static final String[] BATCH_ANGLES = {
             "语言基础与核心概念", "编码实现与手写算法", "并发、性能与系统设计", "项目实战与工程实践"
     };
-    /** 有界守护线程池：并行批次不会随请求量无限扩张。 */
+    /**
+     * 有界守护线程池：并行批次不会随请求量无限扩张。
+     * corePoolSize 需 ≥ 满批批次数（10 题 → 4 批），否则任务会在队列中排队变成串行等待。
+     */
     private static final ExecutorService BATCH_EXECUTOR = new ThreadPoolExecutor(
-            2, 6, 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(64),
+            4, 6, 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(64),
             runnable -> {
                 Thread thread = new Thread(runnable, "ai-question-gen");
                 thread.setDaemon(true);
@@ -89,7 +92,7 @@ public class AiQuestionGenAgent {
         if (batches.size() == 1) {
             int[] batch = batches.get(0);
             outcomes.add(generateBatch(userId, requestId, positionAnalysis, resumeProfile,
-                    batch[1], types, normalizedTopic, batch[0], 1, batches.size()));
+                    batch[1], types, normalizedTopic, batch[0], 1, batches.size(), List.of()));
         } else {
             List<CompletableFuture<BatchOutcome>> futures = new ArrayList<>();
             for (int i = 0; i < batches.size(); i++) {
@@ -99,7 +102,7 @@ public class AiQuestionGenAgent {
                 int batchIndex = i + 1;
                 futures.add(CompletableFuture.supplyAsync(() -> generateBatch(userId, requestId,
                         positionAnalysis, resumeProfile, size, types, normalizedTopic, offset,
-                        batchIndex, batches.size()), BATCH_EXECUTOR));
+                        batchIndex, batches.size(), List.of()), BATCH_EXECUTOR));
             }
             for (CompletableFuture<BatchOutcome> future : futures) {
                 outcomes.add(future.join());
@@ -121,18 +124,21 @@ public class AiQuestionGenAgent {
                 failureMessage = outcome.message();
                 continue;
             }
-            for (JsonNode question : outcome.questions()) {
-                if (questions.size() >= limit) {
-                    break;
-                }
-                String titleKey = normalizeTitle(question.path("title").asText(""));
-                String contentKey = question.path("content").asText("").trim();
-                boolean duplicate = (!titleKey.isEmpty() && !seenTitles.add(titleKey))
-                        || (!contentKey.isEmpty() && !seenContents.add(contentKey));
-                if (!duplicate) {
-                    questions.add(question);
-                }
+            appendUnique(questions, outcome.questions(), limit, seenTitles, seenContents);
+        }
+        // 部分批次失败、单批产出不足或跨批次去重后不足期望题数时，额外补一批不重复的题（单次补齐，避免无限重试）
+        if (!questions.isEmpty() && questions.size() < limit) {
+            int missing = limit - questions.size();
+            int fillSize = Math.min(missing, BATCH_SIZE);
+            List<String> existingTitles = new ArrayList<>(questions.size());
+            for (JsonNode question : questions) {
+                existingTitles.add(question.path("title").asText(""));
             }
+            log.info("AI 生题数量不足触发补齐 userId={} requestId={} got={} expected={} fill={}",
+                    userId, requestId, questions.size(), limit, fillSize);
+            BatchOutcome fill = generateBatch(userId, requestId, positionAnalysis, resumeProfile,
+                    fillSize, types, normalizedTopic, questions.size(), 0, 1, existingTitles);
+            appendUnique(questions, fill.questions(), limit, seenTitles, seenContents);
         }
         if (questions.isEmpty()) {
             return failure(unavailable ? "AI_UNAVAILABLE" : failureCode,
@@ -162,9 +168,27 @@ public class AiQuestionGenAgent {
         return batches;
     }
 
+    /** 合并题目：按标题与内容去重，最多保留 limit 道。 */
+    private void appendUnique(ArrayNode target, List<JsonNode> candidates, int limit,
+                              Set<String> seenTitles, Set<String> seenContents) {
+        for (JsonNode question : candidates) {
+            if (target.size() >= limit) {
+                return;
+            }
+            String titleKey = normalizeTitle(question.path("title").asText(""));
+            String contentKey = question.path("content").asText("").trim();
+            boolean duplicate = (!titleKey.isEmpty() && !seenTitles.add(titleKey))
+                    || (!contentKey.isEmpty() && !seenContents.add(contentKey));
+            if (!duplicate) {
+                target.add(question);
+            }
+        }
+    }
+
     private BatchOutcome generateBatch(String userId, String requestId, JsonNode positionAnalysis,
                                        JsonNode resumeProfile, int size, List<String> types,
-                                       String topic, int offset, int batchIndex, int totalBatches) {
+                                       String topic, int offset, int batchIndex, int totalBatches,
+                                       List<String> excludeTitles) {
         BatchOutcome last = new BatchOutcome(List.of(), "AI_PARSE_FAILED", "模型未返回有效 JSON");
         for (int attempt = 0; attempt <= MAX_BATCH_RETRIES; attempt++) {
             boolean compact = attempt > 0;
@@ -173,10 +197,14 @@ public class AiQuestionGenAgent {
             try {
                 String content = gateway.chat(SYSTEM_PROMPT,
                         buildUserMessage(positionAnalysis, resumeProfile, size, types,
-                                topic, offset, batchIndex, totalBatches, compact),
+                                topic, offset, batchIndex, totalBatches, compact, excludeTitles),
                         false, maxTokens, temperature, null);
                 ParsedQuestions parsed = parseQuestions(content, size);
                 if (!parsed.questions().isEmpty()) {
+                    if (parsed.questions().size() < size) {
+                        log.info("AI 生题批次产出不足 userId={} requestId={} batch={}/{} got={} want={}",
+                                userId, requestId, offset, totalBatches, parsed.questions().size(), size);
+                    }
                     return new BatchOutcome(parsed.questions(), null, null);
                 }
                 last = new BatchOutcome(List.of(), parsed.code(), parsed.message());
@@ -332,7 +360,7 @@ public class AiQuestionGenAgent {
 
     private String buildUserMessage(JsonNode positionAnalysis, JsonNode resumeProfile, int count,
                                     List<String> types, String topic, int offset, int batchIndex,
-                                    int totalBatches, boolean compact) {
+                                    int totalBatches, boolean compact, List<String> excludeTitles) {
         StringBuilder user = new StringBuilder();
         if (!topic.isEmpty()) {
             user.append("出题主题（所有题目必须紧扣该主题）：").append(topic).append("\n");
@@ -347,6 +375,23 @@ public class AiQuestionGenAgent {
             user.append("期望题型：").append(String.join("/", types)).append("。");
         } else if (totalBatches > 1) {
             user.append("本批侧重方向：").append(BATCH_ANGLES[(batchIndex - 1) % BATCH_ANGLES.length]).append("。");
+        }
+        if (excludeTitles != null && !excludeTitles.isEmpty()) {
+            StringBuilder titles = new StringBuilder();
+            int shown = 0;
+            for (String existing : excludeTitles) {
+                if (existing == null || existing.isBlank() || shown >= 15) {
+                    continue;
+                }
+                if (shown > 0) {
+                    titles.append("；");
+                }
+                titles.append(existing.length() > 40 ? existing.substring(0, 40) : existing);
+                shown++;
+            }
+            if (shown > 0) {
+                user.append("\n以下题目已存在，请勿重复出相同或相近的题目：").append(titles).append("。");
+            }
         }
         if (positionAnalysis != null && !positionAnalysis.isNull() && positionAnalysis.isObject()) {
             user.append("\n目标职位 JD 分析：\n").append(positionAnalysis.toString());

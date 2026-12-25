@@ -163,6 +163,35 @@ class AiQuestionGenAgentTest {
     }
 
     @Test
+    void 批次产出不足时自动补齐到期望数量() {
+        java.util.concurrent.atomic.AtomicInteger seq = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicBoolean sawExclude = new java.util.concurrent.atomic.AtomicBoolean();
+        when(gateway.chat(anyString(), anyString(), anyBoolean(), anyInt(), anyDouble(), isNull()))
+                .thenAnswer(invocation -> {
+                    String user = invocation.getArgument(1);
+                    int produce = user.contains("以下题目已存在") ? 3 : 1; // 补齐批次足额，常规批次少给
+                    if (produce == 3) {
+                        sawExclude.set(true);
+                    }
+                    StringBuilder json = new StringBuilder("{\"questions\":[");
+                    for (int k = 0; k < produce; k++) {
+                        int index = seq.getAndIncrement();
+                        if (k > 0) json.append(',');
+                        json.append("{\"title\":\"补题").append(index)
+                                .append("\",\"content\":\"内容 ").append(index)
+                                .append("\",\"type\":\"CONCEPT\"}");
+                    }
+                    return json.append("]}").toString();
+                });
+
+        JsonNode result = agent.generate("u-1", "rid", null, null, 5, null, null);
+
+        assertThat(result.path("generated").asBoolean()).isTrue();
+        assertThat(result.path("questions").size()).isEqualTo(5);
+        assertThat(sawExclude.get()).isTrue();
+    }
+
+    @Test
     void 批次拆分均衡() {
         List<int[]> ten = AiQuestionGenAgent.splitBatches(10);
         assertThat(ten).hasSize(4);

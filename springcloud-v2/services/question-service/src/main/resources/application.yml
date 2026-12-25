@@ -33,6 +33,10 @@ spring:
           default:
             connect-timeout: 3000
             read-timeout: 30000
+          # AI 生题走多批次并行模型调用，整体耗时可达 1~2 分钟，需放宽读取超时
+          aiQuestionsClient:
+            connect-timeout: 3000
+            read-timeout: 180000
 server:
   port: ${SERVER_PORT:8090}
 ai:

@@ -31,6 +31,13 @@ spring:
         server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
         username: ${NACOS_USERNAME:nacos}
         password: ${NACOS_PASSWORD:nacos}
+    openfeign:
+      client:
+        config:
+          # 全局智能体调用 question-service 生题（内部再调模型生成），耗时可达 1~2 分钟
+          questionInternalClient:
+            connect-timeout: 5000
+            read-timeout: 180000
 
 management:
   endpoints:

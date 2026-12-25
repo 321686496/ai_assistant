@@ -40,8 +40,8 @@ import java.util.Map;
 public class AssistantController {
 
     private static final Logger log = LoggerFactory.getLogger(AssistantController.class);
-    /** 单次流式对话最长占用时间：覆盖最多 5 轮工具循环。 */
-    static final long STREAM_TIMEOUT_MS = 180_000L;
+    /** 单次流式对话最长占用时间：覆盖最多 5 轮工具循环（生题工具单次可能耗时 1~2 分钟）。 */
+    static final long STREAM_TIMEOUT_MS = 300_000L;
 
     private final AssistantSessionService sessions;
     private final AssistantActionService actions;
