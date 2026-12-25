@@ -388,6 +388,9 @@ public class AiGateway {
                 .temperature(temperature)
                 .maxTokens(maxTokens)
                 .returnThinking(true)
+                // 上游推理模型偶发超时，LangChain4j 默认 2 次重试会把单次等待放大到 3×timeout
+                // （生题/批改等长输出场景直接拖垮请求），交由调用方按业务语义做有限次重试。
+                .maxRetries(0)
                 .timeout(properties.timeout())
                 .build());
     }

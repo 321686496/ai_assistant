@@ -88,7 +88,8 @@ public class AiGenerateService {
         QuestionAiGateway.AiCallResult result = aiGateway.call(userId, QuotaKeys.AI_QUESTION_GEN,
                 "ai-generate", rid, "AI 生题",
                 () -> parseQuestionSet(aiQuestionsClient.generateQuestionSet(new QuestionGenCommand(
-                        userId, rid, positionAnalysis, resumeProfile, count, types.isEmpty() ? null : types))));
+                        userId, rid, positionAnalysis, resumeProfile, count,
+                        types.isEmpty() ? null : types, command.topic()))));
         if (!result.generated()) {
             return new AiGenerateView(false, null, List.of(), result.error());
         }
@@ -107,6 +108,9 @@ public class AiGenerateService {
         }
         if (command.resumeId() != null && !command.resumeId().isBlank()) {
             context.put("resumeId", command.resumeId());
+        }
+        if (command.topic() != null && !command.topic().isBlank()) {
+            context.put("topic", command.topic());
         }
         context.put("requestId", rid);
         context.put("count", count);

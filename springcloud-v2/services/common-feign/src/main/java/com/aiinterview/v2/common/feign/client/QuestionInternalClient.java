@@ -37,9 +37,13 @@ public interface QuestionInternalClient {
                                 String source, String status, Instant createdAt, Instant updatedAt) {
     }
 
-    /** count 期望题数（1~10，缺省 5）；types 期望题型（空/缺省 = 模型自由搭配）。 */
+    /** count 期望题数（1~10，缺省 5）；types 期望题型（空/缺省 = 模型自由搭配）；topic 用户指定主题。 */
     record QuestionAiGenerateCommand(String userId, String requestId, String positionId, String resumeId,
-                                     Integer count, List<String> types) {
+                                     Integer count, List<String> types, String topic) {
+        public QuestionAiGenerateCommand(String userId, String requestId, String positionId, String resumeId,
+                                         Integer count, List<String> types) {
+            this(userId, requestId, positionId, resumeId, count, types, null);
+        }
     }
 
     /** records 为按题组预创建的作答记录（题面来自 AI，adopted=false）。 */

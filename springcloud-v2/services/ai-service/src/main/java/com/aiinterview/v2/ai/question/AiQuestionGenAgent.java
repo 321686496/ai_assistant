@@ -2,6 +2,7 @@ package com.aiinterview.v2.ai.question;
 
 import com.aiinterview.v2.ai.service.AiGateway;
 import com.aiinterview.v2.ai.service.JsonExtract;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -12,13 +13,27 @@ import org.springframework.stereotype.Service;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /**
- * AI 生题 Agent：JD 分析 + 简历 profile + 数量/类型 → 题组 JSON。
+ * AI 生题 Agent：JD 分析 + 简历 profile + 主题/数量/类型 → 题组 JSON。
  * 输出形状见计划③ Produces 第 6 节；失败返回 {generated:false, code, error} 由 Controller 转
  * ApiResponse.failure（HTTP 200 不抛 5xx）；无模型密钥或调用失败一律降级。
+ *
+ * 推理模型（如 glm-5.3-flash）单次输出 10 道带参考答案的长 JSON 容易超时或被截断，
+ * 因此按小批次并行生成、单批失败可重试/容错打捞，并在部分批次失败时返回已生成的题目，
+ * 避免整次生题因某一批失败而全部作废。
  */
 @Service
 public class AiQuestionGenAgent {
@@ -28,9 +43,23 @@ public class AiQuestionGenAgent {
     private static final Set<String> VALID_TYPES =
             Set.of("CONCEPT", "CODING", "SYSTEM_DESIGN", "PROJECT", "BEHAVIOR");
     private static final Set<String> VALID_DIFFICULTIES = Set.of("EASY", "MEDIUM", "HARD");
+    private static final Pattern THINK_BLOCK = Pattern.compile("(?s)<think>.*?</think>");
     static final int DEFAULT_COUNT = 5;
     static final int MAX_COUNT = 10;
+    /** 每批题数：小批次输出稳定，推理模型思考后仍留足 JSON token 预算。 */
+    static final int BATCH_SIZE = 4;
+    static final int MAX_BATCH_RETRIES = 1;
     static final int TITLE_FALLBACK_LENGTH = 60;
+    static final int TOPIC_MAX_CHARS = 120;
+    static final int ERROR_PREVIEW_CHARS = 500;
+    /** 有界守护线程池：并行批次不会随请求量无限扩张。 */
+    private static final ExecutorService BATCH_EXECUTOR = new ThreadPoolExecutor(
+            2, 6, 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(64),
+            runnable -> {
+                Thread thread = new Thread(runnable, "ai-question-gen");
+                thread.setDaemon(true);
+                return thread;
+            }, new ThreadPoolExecutor.CallerRunsPolicy());
 
     private final AiGateway gateway;
     private final ObjectMapper mapper = new ObjectMapper();
@@ -41,30 +70,200 @@ public class AiQuestionGenAgent {
 
     public JsonNode generate(String userId, String requestId, JsonNode positionAnalysis,
                              JsonNode resumeProfile, Integer count, List<String> types) {
+        return generate(userId, requestId, positionAnalysis, resumeProfile, count, types, null);
+    }
+
+    /** topic 为用户指定的出题主题（如 Python、Spring Boot），优先级高于 JD/简历泛化方向。 */
+    public JsonNode generate(String userId, String requestId, JsonNode positionAnalysis,
+                             JsonNode resumeProfile, Integer count, List<String> types, String topic) {
         int limit = count == null || count <= 0 ? DEFAULT_COUNT : Math.min(count, MAX_COUNT);
-        try {
-            String content = gateway.chat(SYSTEM_PROMPT,
-                    buildUserMessage(positionAnalysis, resumeProfile, limit, types), true, 2400, 0.4, null);
-            String json = JsonExtract.extract(content);
-            if (json == null) {
-                return failure("AI_PARSE_FAILED", "模型未返回有效 JSON");
+        String rawTopic = topic == null ? "" : topic.trim();
+        final String normalizedTopic = rawTopic.length() > TOPIC_MAX_CHARS
+                ? rawTopic.substring(0, TOPIC_MAX_CHARS) : rawTopic;
+        List<int[]> batches = splitBatches(limit);
+        List<BatchOutcome> outcomes = new ArrayList<>();
+        if (batches.size() == 1) {
+            int[] batch = batches.get(0);
+            outcomes.add(generateBatch(userId, requestId, positionAnalysis, resumeProfile,
+                    batch[1], types, normalizedTopic, batch[0], batches.size()));
+        } else {
+            List<CompletableFuture<BatchOutcome>> futures = new ArrayList<>();
+            for (int[] batch : batches) {
+                int offset = batch[0];
+                int size = batch[1];
+                futures.add(CompletableFuture.supplyAsync(() -> generateBatch(userId, requestId,
+                        positionAnalysis, resumeProfile, size, types, normalizedTopic, offset,
+                        batches.size()), BATCH_EXECUTOR));
             }
-            JsonNode raw = mapper.readTree(json);
-            ArrayNode questions = normalize(raw.path("questions"), limit);
-            if (questions.isEmpty()) {
-                return failure("AI_EMPTY_RESULT", "模型未产出有效题目");
+            for (CompletableFuture<BatchOutcome> future : futures) {
+                outcomes.add(future.join());
             }
-            ObjectNode ok = mapper.createObjectNode();
-            ok.put("generated", true);
-            ok.set("questions", questions);
-            return ok;
-        } catch (AiGateway.AiUnavailableException e) {
-            log.warn("AI 生题不可用 userId={}: {}", userId, e.getMessage());
-            return failure("AI_UNAVAILABLE", e.getMessage());
-        } catch (Exception e) {
-            log.warn("AI 生题失败 userId={} requestId={}: {}", userId, requestId, e.getMessage());
-            return failure("AI_GENERATION_FAILED", "题目生成失败，可稍后重试");
         }
+
+        ArrayNode questions = mapper.createArrayNode();
+        Set<String> seen = new HashSet<>();
+        String failureCode = "AI_EMPTY_RESULT";
+        String failureMessage = "模型未产出有效题目";
+        boolean unavailable = false;
+        for (BatchOutcome outcome : outcomes) {
+            if (outcome.questions().isEmpty()) {
+                if ("AI_UNAVAILABLE".equals(outcome.code())) {
+                    unavailable = true;
+                }
+                failureCode = outcome.code();
+                failureMessage = outcome.message();
+                continue;
+            }
+            for (JsonNode question : outcome.questions()) {
+                if (questions.size() >= limit) {
+                    break;
+                }
+                String key = question.path("title").asText("").trim() + "|"
+                        + question.path("content").asText("").trim();
+                if (!key.equals("|") && seen.add(key)) {
+                    questions.add(question);
+                }
+            }
+        }
+        if (questions.isEmpty()) {
+            return failure(unavailable ? "AI_UNAVAILABLE" : failureCode,
+                    unavailable ? "AI 服务暂不可用，可稍后重试" : failureMessage);
+        }
+        if (questions.size() < limit) {
+            log.warn("AI 生题部分批次成功 userId={} requestId={} got={} expected={}",
+                    userId, requestId, questions.size(), limit);
+        }
+        ObjectNode ok = mapper.createObjectNode();
+        ok.put("generated", true);
+        ok.set("questions", questions);
+        return ok;
+    }
+
+    /** 把 limit 拆成尽量均匀的批次：10 → 4+3+3，5 → 3+2。 */
+    static List<int[]> splitBatches(int limit) {
+        int batchCount = (limit + BATCH_SIZE - 1) / BATCH_SIZE;
+        List<int[]> batches = new ArrayList<>(batchCount);
+        int offset = 0;
+        for (int i = 0; i < batchCount; i++) {
+            int remainingBatches = batchCount - i;
+            int size = (limit - offset + remainingBatches - 1) / remainingBatches;
+            batches.add(new int[]{offset, size});
+            offset += size;
+        }
+        return batches;
+    }
+
+    private BatchOutcome generateBatch(String userId, String requestId, JsonNode positionAnalysis,
+                                       JsonNode resumeProfile, int size, List<String> types,
+                                       String topic, int offset, int totalBatches) {
+        BatchOutcome last = new BatchOutcome(List.of(), "AI_PARSE_FAILED", "模型未返回有效 JSON");
+        for (int attempt = 0; attempt <= MAX_BATCH_RETRIES; attempt++) {
+            boolean compact = attempt > 0;
+            int maxTokens = batchMaxTokens(size, compact);
+            double temperature = compact ? 0.2 : 0.4;
+            try {
+                String content = gateway.chat(SYSTEM_PROMPT,
+                        buildUserMessage(positionAnalysis, resumeProfile, size, types,
+                                topic, offset, totalBatches, compact),
+                        true, maxTokens, temperature, null);
+                ParsedQuestions parsed = parseQuestions(content, size);
+                if (!parsed.questions().isEmpty()) {
+                    return new BatchOutcome(parsed.questions(), null, null);
+                }
+                last = new BatchOutcome(List.of(), parsed.code(), parsed.message());
+                log.warn("AI 生题批次解析失败 userId={} requestId={} batch={}/{} attempt={} code={} output={}",
+                        userId, requestId, offset, totalBatches, attempt, parsed.code(), preview(content));
+            } catch (AiGateway.AiUnavailableException e) {
+                log.warn("AI 生题批次不可用 userId={} requestId={} batch={}/{} attempt={}: {}",
+                        userId, requestId, offset, totalBatches, attempt, e.getMessage());
+                last = new BatchOutcome(List.of(), "AI_UNAVAILABLE", e.getMessage());
+                if (compact) {
+                    return last;
+                }
+            } catch (Exception e) {
+                log.warn("AI 生题批次失败 userId={} requestId={} batch={}/{} attempt={}: {}",
+                        userId, requestId, offset, totalBatches, attempt, e.getMessage());
+                last = new BatchOutcome(List.of(), "AI_GENERATION_FAILED", "题目生成失败，可稍后重试");
+            }
+        }
+        return last;
+    }
+
+    private static int batchMaxTokens(int size, boolean compact) {
+        return compact ? Math.min(3600, 1400 + size * 700)
+                : Math.min(4500, 1800 + size * 900);
+    }
+
+    /** 解析单批输出：先按完整 JSON 提取，失败/截断时逐对象打捞完整题目。 */
+    private ParsedQuestions parseQuestions(String content, int limit) {
+        if (content == null || content.isBlank()) {
+            return new ParsedQuestions(List.of(), "AI_PARSE_FAILED", "模型未返回有效 JSON");
+        }
+        String cleaned = THINK_BLOCK.matcher(content).replaceAll("").trim();
+        String json = JsonExtract.extract(cleaned);
+        if (json != null) {
+            try {
+                JsonNode raw = mapper.readTree(json);
+                ArrayNode questions = normalize(raw.path("questions"), limit);
+                if (!questions.isEmpty()) {
+                    return new ParsedQuestions(toList(questions), null, null);
+                }
+                if (raw.path("questions").isArray()) {
+                    return new ParsedQuestions(List.of(), "AI_EMPTY_RESULT", "模型未产出有效题目");
+                }
+            } catch (JsonProcessingException e) {
+                log.debug("AI 生题 JSON 解析失败，尝试逐对象打捞: {}", e.getMessage());
+            }
+        }
+        ArrayNode salvaged = salvageQuestions(cleaned, limit);
+        return salvaged.isEmpty()
+                ? new ParsedQuestions(List.of(), "AI_PARSE_FAILED", "模型未返回有效 JSON")
+                : new ParsedQuestions(toList(salvaged), null, null);
+    }
+
+    /**
+     * 打捞截断/夹杂废话输出里的完整题目对象：按括号深度扫描，逐个解析能通过 Jackson 校验
+     * 且含 content 的 JSON 对象。无法修复的残尾对象直接丢弃，已完整的题目仍可正常入库。
+     */
+    ArrayNode salvageQuestions(String text, int limit) {
+        ArrayNode result = mapper.createArrayNode();
+        if (text == null || text.isBlank()) {
+            return result;
+        }
+        boolean inString = false;
+        boolean escaped = false;
+        Deque<Integer> starts = new ArrayDeque<>();
+        for (int i = 0; i < text.length() && result.size() < limit; i++) {
+            char c = text.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                inString = true;
+                continue;
+            }
+            if (c == '{') {
+                starts.push(i);
+            } else if (c == '}' && !starts.isEmpty()) {
+                int start = starts.pop();
+                try {
+                    JsonNode candidate = mapper.readTree(text.substring(start, i + 1));
+                    if (candidate.isObject() && !candidate.path("content").asText("").isBlank()) {
+                        result.add(candidate);
+                    }
+                } catch (JsonProcessingException ignored) {
+                    // 跳过损坏对象，继续打捞后续题目
+                }
+            }
+        }
+        return normalize(result, limit);
     }
 
     /** 归一化：type/difficulty 非法宽容归一、title 缺失取 content 前缀、content 缺失丢题、截断到 limit。 */
@@ -113,11 +312,25 @@ public class AiQuestionGenAgent {
         return valid.contains(upper) ? upper : fallback;
     }
 
-    private String buildUserMessage(JsonNode positionAnalysis, JsonNode resumeProfile, int count, List<String> types) {
+    private String buildUserMessage(JsonNode positionAnalysis, JsonNode resumeProfile, int count,
+                                    List<String> types, String topic, int offset, int totalBatches,
+                                    boolean compact) {
         StringBuilder user = new StringBuilder();
-        user.append("请生成 ").append(count).append(" 道题目。");
+        if (!topic.isEmpty()) {
+            user.append("出题主题（所有题目必须紧扣该主题）：").append(topic).append("\n");
+        }
+        user.append("请生成 ").append(count).append(" 道题目");
+        if (totalBatches > 1) {
+            user.append("（本批为第 ").append(offset + 1).append("~").append(offset + count)
+                    .append(" 题，请与其他批次从不同角度出题，避免重复）");
+        }
+        user.append("。");
         if (types != null && !types.isEmpty()) {
             user.append("期望题型：").append(String.join("/", types)).append("。");
+        }
+        if (compact) {
+            user.append("\n请输出精简 JSON：每题 content 与 referenceAnswer 各不超过 150 字，"
+                    + "不要 Markdown 围栏与解释，确保 JSON 完整闭合。");
         }
         if (positionAnalysis != null && !positionAnalysis.isNull() && positionAnalysis.isObject()) {
             user.append("\n目标职位 JD 分析：\n").append(positionAnalysis.toString());
@@ -125,10 +338,25 @@ public class AiQuestionGenAgent {
         if (resumeProfile != null && !resumeProfile.isNull() && resumeProfile.isObject()) {
             user.append("\n候选人简历档案：\n").append(resumeProfile.toString());
         }
-        if ((positionAnalysis == null || positionAnalysis.isNull()) && (resumeProfile == null || resumeProfile.isNull())) {
-            user.append("\n未提供职位与简历信息，请按常见求职方向出题。");
+        if (topic.isEmpty() && (positionAnalysis == null || positionAnalysis.isNull())
+                && (resumeProfile == null || resumeProfile.isNull())) {
+            user.append("\n未提供主题、职位与简历信息，请按常见求职方向出题。");
         }
         return user.toString();
+    }
+
+    private static String preview(String content) {
+        if (content == null) {
+            return "";
+        }
+        String flat = content.replace('\n', ' ').replace('\r', ' ').trim();
+        return flat.length() > ERROR_PREVIEW_CHARS ? flat.substring(0, ERROR_PREVIEW_CHARS) : flat;
+    }
+
+    private static List<JsonNode> toList(ArrayNode array) {
+        List<JsonNode> list = new ArrayList<>(array.size());
+        array.forEach(list::add);
+        return list;
     }
 
     static ObjectNode failure(String code, String message) {
@@ -149,5 +377,11 @@ public class AiQuestionGenAgent {
         } catch (Exception e) {
             throw new IllegalStateException("读取提示词失败：" + location, e);
         }
+    }
+
+    private record BatchOutcome(List<JsonNode> questions, String code, String message) {
+    }
+
+    private record ParsedQuestions(List<JsonNode> questions, String code, String message) {
     }
 }

@@ -28,7 +28,8 @@ public class InternalAiQuestionController {
     @PostMapping("/generate")
     public ApiResponse<JsonNode> generate(@RequestBody AiQuestionsClient.QuestionGenCommand command) {
         JsonNode result = questionGenAgent.generate(command.userId(), command.requestId(),
-                command.positionAnalysis(), command.resumeProfile(), command.count(), command.types());
+                command.positionAnalysis(), command.resumeProfile(), command.count(), command.types(),
+                command.topic());
         return toResponse(result);
     }
 

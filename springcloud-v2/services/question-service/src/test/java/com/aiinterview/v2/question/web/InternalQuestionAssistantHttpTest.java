@@ -94,6 +94,21 @@ class InternalQuestionAssistantHttpTest {
     }
 
     @Test
+    void 内部生题透传topic主题() throws Exception {
+        when(aiGenerateService.generate("u-1", new AiGenerateCommand("pos-1", "res-1", 3,
+                List.of("CODING"), "req-2", "Python")))
+                .thenReturn(new AiGenerateView(true, "sess-2", List.of(), null));
+
+        HttpResponse<String> response = post(TOKEN, """
+                {"userId":"u-1","requestId":"req-2","positionId":"pos-1","resumeId":"res-1",
+                 "count":3,"types":["CODING"],"topic":"Python"}
+                """);
+        assertThat(response.statusCode()).isEqualTo(200);
+        verify(aiGenerateService).generate("u-1", new AiGenerateCommand("pos-1", "res-1", 3,
+                List.of("CODING"), "req-2", "Python"));
+    }
+
+    @Test
     void 缺少userId返回400() throws Exception {
         HttpResponse<String> response = post(TOKEN, """
                 {"count":3}

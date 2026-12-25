@@ -26,9 +26,13 @@ public interface AiQuestionsClient {
     @PostMapping("/feedback")
     ApiResponse<JsonNode> feedback(@RequestBody FeedbackCommand command);
 
-    /** count 期望题数（1~10，缺省 5）；types 期望题型（空数组或 null = 由模型自由搭配）。 */
+    /** count 期望题数（1~10，缺省 5）；types 期望题型（空数组或 null = 由模型自由搭配）；topic 出题主题。 */
     record QuestionGenCommand(String userId, String requestId, JsonNode positionAnalysis,
-                              JsonNode resumeProfile, Integer count, List<String> types) {
+                              JsonNode resumeProfile, Integer count, List<String> types, String topic) {
+        public QuestionGenCommand(String userId, String requestId, JsonNode positionAnalysis,
+                                  JsonNode resumeProfile, Integer count, List<String> types) {
+            this(userId, requestId, positionAnalysis, resumeProfile, count, types, null);
+        }
     }
 
     /** questionType 为题面 type（CONCEPT/CODING/SYSTEM_DESIGN/PROJECT/BEHAVIOR），可空。 */

@@ -119,7 +119,7 @@ public class InternalQuestionController {
         }
         AiGenerateView view = aiGenerateService.generate(command.userId(),
                 new AiGenerateCommand(command.positionId(), command.resumeId(), command.count(),
-                        command.types(), command.requestId()));
+                        command.types(), command.requestId(), command.topic()));
         return ApiResponse.ok(view);
     }
 

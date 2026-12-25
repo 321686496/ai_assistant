@@ -105,6 +105,7 @@ public class AssistantTools {
         JsonObjectSchema genQuestionsParams = JsonObjectSchema.builder()
                 .addStringProperty("positionId", "职位 id，可选")
                 .addStringProperty("resumeId", "简历 id，可选")
+                .addStringProperty("topic", "用户指定的出题主题/技术方向，如 Python、Spring Boot、JVM，可选")
                 .addIntegerProperty("count", "期望题数，1~10，缺省 5")
                 .addProperty("types", JsonArraySchema.builder()
                         .items(JsonStringSchema.builder().build())
@@ -298,7 +299,8 @@ public class AssistantTools {
                 new QuestionInternalClient.QuestionAiGenerateCommand(userId,
                         UUID.randomUUID().toString(),
                         textOrNull(args, "positionId"), textOrNull(args, "resumeId"),
-                        intArg(args, "count", 1, 10, 5), typesArg(args, "types"));
+                        intArg(args, "count", 1, 10, 5), typesArg(args, "types"),
+                        textOrNull(args, "topic"));
         ApiResponse<QuestionInternalClient.QuestionAiGenerateView> response = questions.aiGenerate(command);
         if (response == null || !response.success()) {
             ApiError error = response == null ? null : response.error();
