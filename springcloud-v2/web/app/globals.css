@@ -1,55 +1,61 @@
+/* ================= EPIC 风格设计令牌：米灰纸感 + 近黑墨绿 + 荧光黄绿 ================= */
 :root {
   color-scheme: light;
-  --bg: #f3f5fb;
-  --bg-soft: #e9edf7;
-  --bg-card: #fff;
-  --bg-hover: #e4eaf6;
-  --border: #dbe2ef;
-  --border-strong: #b9c6de;
-  --text: #16223a;
-  --text-dim: #44526c;
-  --text-faint: #5a6880;
-  --accent: #24408e;
-  --accent-strong: #172c6b;
-  --on-accent: #fff;
-  --accent-soft: #e8eefc;
-  --accent-line: #b4c4ec;
-  --lime: #f5b942;
-  --lime-hover: #eda92a;
-  --forest: #1a2850;
-  --green: #1f7a55;
-  --red: #b03a36;
-  --amber: #8a5a12;
-  --radius-sm: 10px;
-  --radius: 14px;
-  --radius-lg: 22px;
-  --shadow-sm: 0 1px 2px #16223a0a;
-  --shadow: 0 18px 40px -26px #16223a66;
-  --shadow-accent: 0 4px 14px -6px #16223a55;
+  --bg: #eaeae5;
+  --bg-soft: #e1e2da;
+  --bg-card: #f5f5f0;
+  --bg-hover: #dcdfd3;
+  --border: #d2d3ca;
+  --border-strong: #a5a7a0;
+  --text: #081106;
+  --text-dim: #575442;
+  --text-faint: #747665;
+  --accent: #173a1e;
+  --accent-strong: #081106;
+  --on-accent: #eaeae5;
+  --accent-soft: #deeab9;
+  --accent-line: #b9ce8a;
+  --lime: #abfe1e;
+  --lime-hover: #98e812;
+  --forest: #081106;
+  --green: #2f6b3a;
+  --red: #a8443a;
+  --amber: #936947;
+  --sand: #a69971;
+  --radius-sm: 9px;
+  --radius: 13px;
+  --radius-lg: 18px;
+  --shadow-sm: 0 1px 2px #0811060a;
+  --shadow: 0 14px 34px -24px #08110655;
+  --shadow-accent: 0 4px 12px -6px #08110644;
   font-size: 15px;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #111827;
-  --bg-soft: #182133;
-  --bg-card: #1e2a40;
-  --bg-hover: #273652;
-  --border: #33445f;
-  --border-strong: #4b5f82;
-  --text: #eef2fa;
-  --text-dim: #b9c4d8;
-  --text-faint: #98a6bd;
-  --accent: #a9c0ff;
-  --accent-strong: #c9d8ff;
-  --on-accent: #12203f;
-  --accent-soft: #25355a;
-  --accent-line: #5e78ad;
-  --green: #8fd6b0;
-  --red: #f4a6a0;
-  --amber: #ecc27e;
-  --shadow-sm: 0 1px 2px #0a0f1c55;
-  --shadow: 0 18px 40px -26px #050912cc;
-  --shadow-accent: 0 4px 14px -6px #05091299;
+  --bg: #081106;
+  --bg-soft: #111a0f;
+  --bg-card: #162015;
+  --bg-hover: #1f2c1d;
+  --border: #2a3826;
+  --border-strong: #3e5138;
+  --text: #eaeae5;
+  --text-dim: #a5a7a0;
+  --text-faint: #85887b;
+  --accent: #c8f58a;
+  --accent-strong: #deeab9;
+  --on-accent: #081106;
+  --accent-soft: #1d2b18;
+  --accent-line: #354b2a;
+  --lime: #abfe1e;
+  --lime-hover: #c3ff4f;
+  --forest: #081106;
+  --green: #9bd69f;
+  --red: #f09b8e;
+  --amber: #d6a779;
+  --sand: #a69971;
+  --shadow-sm: 0 1px 2px #00000055;
+  --shadow: 0 14px 34px -24px #000000cc;
+  --shadow-accent: 0 4px 12px -6px #00000099;
 }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
@@ -816,139 +822,154 @@ audio { max-width: 100%; }
 .assistant-input textarea { resize: none; }
 .assistant-input button { padding: 10px 14px; }
 
-/* ================= 换肤改版：深靛蓝 + 琥珀 ================= */
-/* 1. 壳层：渐变侧栏、琥珀左强调线、毛玻璃顶栏 */
+/* ================= EPIC 视觉精修：纸感底色 · 墨绿锚点 · 荧光黄绿强调 ================= */
+/* 1. 壳层：米灰纸感侧栏，浅黄绿活动项 + 荧光绿细线，克制无渐变 */
 .shell { grid-template-columns: 236px minmax(0, 1fr); }
-.workspace-body { background: radial-gradient(880px 380px at 100% 0, color-mix(in srgb, var(--accent-soft) 72%, transparent), transparent 64%); }
+.workspace-body { background: transparent; }
 .workspace-side {
-  padding: 26px 14px 16px;
-  background: linear-gradient(180deg, var(--accent-soft) 0, var(--bg-card) 240px);
+  padding: 24px 14px 16px;
+  background: var(--bg-card);
 }
-.workspace-brand-row { padding: 0 8px 6px; }
-.workspace-nav a, .workspace-profile { border-radius: 12px; transition: background .16s, color .16s, box-shadow .16s; }
+.workspace-brand-row { padding: 0 8px 10px; }
+.workspace-nav a, .workspace-profile { border-radius: var(--radius-sm); transition: background .16s, color .16s, box-shadow .16s; }
 .workspace-nav a[aria-current] {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--accent-soft);
+  color: var(--text);
   font-weight: 700;
-  box-shadow: inset 4px 0 0 var(--lime), var(--shadow-accent);
+  box-shadow: inset 3px 0 0 var(--lime);
 }
-.workspace-nav a[aria-current]:hover { background: var(--accent-strong); color: var(--on-accent); }
+.workspace-nav a[aria-current]:hover { background: color-mix(in srgb, var(--accent-soft) 78%, var(--bg-hover)); color: var(--text); }
 .workspace-profile {
   border: 1px solid var(--border);
   background: var(--bg-soft);
   padding: 10px;
 }
 .workspace-profile:hover { background: var(--bg-hover); }
-.workspace-avatar { border-radius: 50%; background: var(--lime); color: var(--forest); }
+.workspace-avatar { border-radius: 9px; background: var(--lime); color: var(--forest); }
 .topbar {
-  background: var(--bg-card);
-  background: color-mix(in srgb, var(--bg-card) 86%, transparent);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
-  box-shadow: 0 10px 30px -26px var(--border-strong);
+  background: color-mix(in srgb, var(--bg-card) 88%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 8px 24px -24px var(--text);
 }
-.workspace-location { padding-left: 12px; border-left: 4px solid var(--lime); line-height: 1.25; }
-.quota-chip .num { color: var(--accent-strong); }
+.workspace-location { padding-left: 11px; border-left: 3px solid var(--lime); line-height: 1.25; }
+.quota-chip .num { color: var(--text); }
 
-/* 2. 按钮统一胶囊形 */
-button { border-radius: 999px; }
-.prepare-session-list button, .admin-nav button { border-radius: var(--radius-sm); }
-.action-link, .land-secondary, .home-practice-link, .home-start, .land .action-link { border-radius: 999px; }
-.toast { border-radius: 14px; }
+/* 2. 按钮：中等圆角，EPIC 的利落感而非全站胶囊 */
+button { border-radius: var(--radius-sm); }
+.cta-primary, .action-link, .home-start { border-radius: var(--radius); }
+.action-link, .land-secondary, .home-practice-link, .home-start, .land .action-link { border-radius: var(--radius); }
+.toast { border-radius: var(--radius); }
 
-/* 3. 卡片：顶部色条 / 悬停轻抬 / 强调线 */
-.card { border-top: 3px solid var(--accent-line); box-shadow: var(--shadow-sm); }
-.plan-card, .home-activity { border-top-color: var(--lime); }
+/* 3. 卡片：细边框 + 轻阴影分层，重点数据用浅黄绿块 */
+.card { box-shadow: var(--shadow-sm); }
 .ai-card { border-left: 3px solid var(--lime); }
 .sc-card { transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; }
-.sc-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); border-color: var(--accent-line); }
-.home-metrics .stat { border-top: 3px solid var(--lime); background: var(--bg-card); }
-.home-metrics .stat:first-child { background: linear-gradient(135deg, var(--accent-soft), var(--bg-card)); border-top-color: var(--accent); }
-.home-chart i { background: linear-gradient(180deg, var(--lime), var(--accent)); border-radius: 999px 999px 4px 4px; }
-.home-start { box-shadow: var(--shadow-accent); }
-.steps li { border-top: 2px solid var(--lime); border-radius: 2px; }
+.sc-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); border-color: var(--border-strong); }
+.home-metrics .stat { background: var(--bg-card); }
+.home-metrics .stat:first-child { background: var(--accent-soft); border-color: var(--accent-line); }
+.home-chart i { background: var(--lime); border-radius: 4px 4px 2px 2px; }
+.home-chart i:nth-child(2n) { background: var(--accent-soft); }
+.home-start { box-shadow: none; }
+.steps li { border-top: 2px solid var(--lime); border-radius: 0; }
 
-/* 4. 落地页：纯 CSS 装饰面板替代照片 */
-.land { background: radial-gradient(880px 480px at 88% 2%, var(--accent-soft), transparent 64%), var(--bg); }
+/* 4. 落地页：米灰纸感底 + 近黑墨绿 AI 面试预览面板 + 荧光绿点题 */
+.land { background: var(--bg); }
 .land-header {
-  background: var(--bg-card);
-  background: color-mix(in srgb, var(--bg-card) 86%, transparent);
+  background: color-mix(in srgb, var(--bg-card) 90%, transparent);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
 }
+.land-hero h1 { font-weight: 700; letter-spacing: -.045em; }
 .land-hero h1 span {
-  text-decoration: underline;
-  text-decoration-color: var(--lime);
-  text-decoration-thickness: .09em;
-  text-underline-offset: .12em;
-  padding: 0 .02em;
+  display: inline-block;
+  background: var(--lime);
+  color: var(--forest);
+  padding: 0 .14em;
+  border-radius: 6px;
+  line-height: 1.18;
 }
 .land-decor {
   background:
-    radial-gradient(360px 280px at 82% 18%, color-mix(in srgb, var(--lime) 70%, transparent), transparent 62%),
-    radial-gradient(420px 320px at 10% 92%, color-mix(in srgb, var(--accent) 80%, transparent), transparent 66%),
-    linear-gradient(146deg, var(--accent-strong) 0%, var(--accent) 46%, var(--forest) 100%);
-  border: 1px solid var(--accent-line);
+    radial-gradient(320px 240px at 86% 12%, color-mix(in srgb, var(--lime) 26%, transparent), transparent 64%),
+    radial-gradient(360px 280px at 8% 96%, color-mix(in srgb, var(--sand) 18%, transparent), transparent 68%),
+    linear-gradient(150deg, #162012 0%, #0c1509 58%, #081106 100%);
+  border: 1px solid #2c3c24;
   box-shadow: var(--shadow);
 }
 .land-decor-grid {
   position: absolute; inset: 0;
   background-image:
-    linear-gradient(color-mix(in srgb, var(--on-accent) 14%, transparent) 1px, transparent 1px),
-    linear-gradient(90deg, color-mix(in srgb, var(--on-accent) 14%, transparent) 1px, transparent 1px);
-  background-size: 34px 34px;
-  opacity: .5;
+    linear-gradient(#eaeae512 1px, transparent 1px),
+    linear-gradient(90deg, #eaeae512 1px, transparent 1px);
+  background-size: 36px 36px;
+  opacity: .7;
 }
 .land-decor-orb {
-  position: absolute; width: 230px; height: 230px; border-radius: 50%;
-  top: -74px; right: -46px;
-  background: radial-gradient(circle at 34% 32%, var(--lime), color-mix(in srgb, var(--lime) 55%, transparent) 58%, transparent 72%);
-  opacity: .92;
+  position: absolute; width: 190px; height: 190px; border-radius: 50%;
+  top: -62px; right: -40px;
+  background: radial-gradient(circle at 36% 34%, var(--lime), color-mix(in srgb, var(--lime) 42%, transparent) 56%, transparent 72%);
+  opacity: .85;
 }
 .land-decor-badge {
-  position: absolute; left: 7%; top: 13%;
+  position: absolute; left: 7%; top: 12%;
   display: inline-flex; align-items: center; gap: 8px;
-  padding: 8px 13px; border-radius: 999px;
-  background: color-mix(in srgb, var(--bg-card) 92%, transparent);
-  border: 1px solid var(--border);
-  color: var(--text);
+  padding: 7px 13px; border-radius: 999px;
+  background: var(--lime);
+  border: 1px solid transparent;
+  color: var(--forest);
   font-size: .8rem; font-weight: 700;
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
 }
+.land-decor-badge svg { filter: brightness(0) saturate(100%) invert(6%) sepia(18%) saturate(1600%) hue-rotate(62deg) brightness(95%); }
 .land-decor-card {
   position: absolute;
-  display: grid; gap: 8px;
-  padding: 14px; border-radius: 16px;
-  background: color-mix(in srgb, var(--bg-card) 92%, transparent);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow);
+  display: grid; gap: 9px;
+  padding: 15px; border-radius: 14px;
+  background: #f5f5f0f2;
+  border: 1px solid #d2d3ca;
+  box-shadow: 0 10px 26px -14px #00000080;
 }
-.land-decor-card i { display: block; height: 8px; border-radius: 999px; background: var(--accent-line); }
-.land-decor-card-a { left: 8%; bottom: 15%; width: 45%; }
-.land-decor-card-a i:first-child { width: 55%; background: var(--accent); }
+.land-decor-card i { display: block; height: 7px; border-radius: 999px; background: #c8cbc0; }
+.land-decor-card-a { left: 8%; bottom: 15%; width: 46%; }
+.land-decor-card-a i:first-child { width: 55%; background: #173a1e; }
 .land-decor-card-a i:nth-child(2) { width: 86%; }
 .land-decor-card-a i:nth-child(3) { width: 66%; }
-.land-decor-card-b { right: 7%; top: 22%; width: 38%; transform: rotate(4deg); }
-.land-decor-card-b i:first-child { width: 62%; background: var(--lime); }
+.land-decor-card-b { right: 7%; top: 26%; width: 38%; transform: rotate(3deg); }
+.land-decor-card-b i:first-child { width: 62%; background: #8bd610; }
 .land-decor-card-b i:nth-child(2) { width: 88%; }
-.land-caption { border-radius: 18px; border-left: 3px solid var(--lime); }
-.bento .cell-practice .practice-wave i { background: var(--on-accent); }
-.land-caption-icon { border-radius: 50%; background: var(--accent-soft); }
+.land-caption { border-radius: 14px; border-left: 3px solid var(--lime); }
+.bento .cell-practice {
+  background: #081106;
+  color: #f5f5f0;
+  border-color: transparent;
+}
+.bento .cell-practice p { color: #c3c9b8; opacity: 1; }
+.bento .cell-practice .practice-wave i { background: var(--lime); }
+.bento .tag { border-radius: 5px; }
+.land-caption-icon { border-radius: 9px; background: var(--accent-soft); }
 .cta-band .inner {
-  background: linear-gradient(120deg, var(--accent-strong), var(--accent));
-  color: var(--on-accent);
+  background: #081106;
+  color: #f5f5f0;
 }
 .cta-band .inner .action-link { background: var(--lime); color: var(--forest); }
 .cta-band .inner .action-link:hover { background: var(--lime-hover); color: var(--forest); }
 
-/* 5. 管理端与窄屏兼容 */
-.admin-side { background: var(--bg-soft); }
+/* 5. 深色主题下的墨绿锚点微调 */
+[data-theme="dark"] .bento .cell-practice,
+[data-theme="dark"] .cta-band .inner { background: #162015; border-color: var(--border); }
+[data-theme="dark"] .land-hero h1 span { background: var(--lime); color: var(--forest); }
+[data-theme="dark"] .land-decor-card { background: #f5f5f0f2; color: #081106; }
+[data-theme="dark"] .workspace-avatar { background: var(--lime); color: var(--forest); }
+
+/* 6. 管理端与窄屏兼容 */
+.admin-side { background: var(--bg-card); }
 .admin-nav button.active { box-shadow: inset 3px 0 0 var(--lime); }
 @media (max-width: 780px) {
   .workspace-side { padding: 12px 14px; }
 }
 @media (max-width: 760px) {
-  .land-decor-orb { width: 170px; height: 170px; top: -56px; right: -38px; }
+  .land-decor-orb { width: 150px; height: 150px; top: -48px; right: -32px; }
   .land-decor-card-b { width: 44%; }
 }
 @media (max-width: 520px) {

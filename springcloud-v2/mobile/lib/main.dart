@@ -20,8 +20,20 @@ class AiInterviewApp extends StatelessWidget {
       child: MaterialApp(
         title: 'AI 面试助手',
         theme: ThemeData(
-          primarySwatch: Colors.indigo,
-          scaffoldBackgroundColor: const Color(0xFFF4F5FA),
+          // EPIC 风格：深墨绿主色 + 米灰纸感底色 + 荧光黄绿强调
+          primarySwatch: const MaterialColor(0xFF173A1E, {
+            50: Color(0xFFEAF0E5),
+            100: Color(0xFFC8D9BE),
+            200: Color(0xFFA3BE96),
+            300: Color(0xFF7EA16F),
+            400: Color(0xFF5A854B),
+            500: Color(0xFF3A6B30),
+            600: Color(0xFF29522A),
+            700: Color(0xFF1E4320),
+            800: Color(0xFF173A1E),
+            900: Color(0xFF081106),
+          }),
+          scaffoldBackgroundColor: const Color(0xFFEAEAE5),
         ),
         home: const RootGate(),
       ),
