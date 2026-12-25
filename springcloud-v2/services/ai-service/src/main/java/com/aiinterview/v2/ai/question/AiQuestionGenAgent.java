@@ -47,11 +47,15 @@ public class AiQuestionGenAgent {
     static final int DEFAULT_COUNT = 5;
     static final int MAX_COUNT = 10;
     /** 每批题数：小批次输出稳定，推理模型思考后仍留足 JSON token 预算。 */
-    static final int BATCH_SIZE = 4;
+    static final int BATCH_SIZE = 3;
     static final int MAX_BATCH_RETRIES = 1;
     static final int TITLE_FALLBACK_LENGTH = 60;
     static final int TOPIC_MAX_CHARS = 120;
     static final int ERROR_PREVIEW_CHARS = 500;
+    /** 未指定题型时按批次轮换出题角度，降低并行批次间的撞题概率。 */
+    private static final String[] BATCH_ANGLES = {
+            "语言基础与核心概念", "编码实现与手写算法", "并发、性能与系统设计", "项目实战与工程实践"
+    };
     /** 有界守护线程池：并行批次不会随请求量无限扩张。 */
     private static final ExecutorService BATCH_EXECUTOR = new ThreadPoolExecutor(
             2, 6, 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(64),
@@ -85,15 +89,17 @@ public class AiQuestionGenAgent {
         if (batches.size() == 1) {
             int[] batch = batches.get(0);
             outcomes.add(generateBatch(userId, requestId, positionAnalysis, resumeProfile,
-                    batch[1], types, normalizedTopic, batch[0], batches.size()));
+                    batch[1], types, normalizedTopic, batch[0], 1, batches.size()));
         } else {
             List<CompletableFuture<BatchOutcome>> futures = new ArrayList<>();
-            for (int[] batch : batches) {
+            for (int i = 0; i < batches.size(); i++) {
+                int[] batch = batches.get(i);
                 int offset = batch[0];
                 int size = batch[1];
+                int batchIndex = i + 1;
                 futures.add(CompletableFuture.supplyAsync(() -> generateBatch(userId, requestId,
                         positionAnalysis, resumeProfile, size, types, normalizedTopic, offset,
-                        batches.size()), BATCH_EXECUTOR));
+                        batchIndex, batches.size()), BATCH_EXECUTOR));
             }
             for (CompletableFuture<BatchOutcome> future : futures) {
                 outcomes.add(future.join());
@@ -101,7 +107,8 @@ public class AiQuestionGenAgent {
         }
 
         ArrayNode questions = mapper.createArrayNode();
-        Set<String> seen = new HashSet<>();
+        Set<String> seenTitles = new HashSet<>();
+        Set<String> seenContents = new HashSet<>();
         String failureCode = "AI_EMPTY_RESULT";
         String failureMessage = "模型未产出有效题目";
         boolean unavailable = false;
@@ -118,9 +125,11 @@ public class AiQuestionGenAgent {
                 if (questions.size() >= limit) {
                     break;
                 }
-                String key = question.path("title").asText("").trim() + "|"
-                        + question.path("content").asText("").trim();
-                if (!key.equals("|") && seen.add(key)) {
+                String titleKey = normalizeTitle(question.path("title").asText(""));
+                String contentKey = question.path("content").asText("").trim();
+                boolean duplicate = (!titleKey.isEmpty() && !seenTitles.add(titleKey))
+                        || (!contentKey.isEmpty() && !seenContents.add(contentKey));
+                if (!duplicate) {
                     questions.add(question);
                 }
             }
@@ -155,7 +164,7 @@ public class AiQuestionGenAgent {
 
     private BatchOutcome generateBatch(String userId, String requestId, JsonNode positionAnalysis,
                                        JsonNode resumeProfile, int size, List<String> types,
-                                       String topic, int offset, int totalBatches) {
+                                       String topic, int offset, int batchIndex, int totalBatches) {
         BatchOutcome last = new BatchOutcome(List.of(), "AI_PARSE_FAILED", "模型未返回有效 JSON");
         for (int attempt = 0; attempt <= MAX_BATCH_RETRIES; attempt++) {
             boolean compact = attempt > 0;
@@ -164,8 +173,8 @@ public class AiQuestionGenAgent {
             try {
                 String content = gateway.chat(SYSTEM_PROMPT,
                         buildUserMessage(positionAnalysis, resumeProfile, size, types,
-                                topic, offset, totalBatches, compact),
-                        true, maxTokens, temperature, null);
+                                topic, offset, batchIndex, totalBatches, compact),
+                        false, maxTokens, temperature, null);
                 ParsedQuestions parsed = parseQuestions(content, size);
                 if (!parsed.questions().isEmpty()) {
                     return new BatchOutcome(parsed.questions(), null, null);
@@ -190,8 +199,8 @@ public class AiQuestionGenAgent {
     }
 
     private static int batchMaxTokens(int size, boolean compact) {
-        return compact ? Math.min(3600, 1400 + size * 700)
-                : Math.min(4500, 1800 + size * 900);
+        return compact ? Math.min(3000, 1100 + size * 600)
+                : Math.min(4000, 1400 + size * 800);
     }
 
     /** 解析单批输出：先按完整 JSON 提取，失败/截断时逐对象打捞完整题目。 */
@@ -312,9 +321,18 @@ public class AiQuestionGenAgent {
         return valid.contains(upper) ? upper : fallback;
     }
 
+    /** 标题去空白与常见中英文标点后转小写，用于跨批次去重。 */
+    private static String normalizeTitle(String title) {
+        if (title == null) {
+            return "";
+        }
+        return title.replaceAll("[\\s\\p{Punct}，。？！、：；（）【】《》「」“”‘’]", "")
+                .toLowerCase();
+    }
+
     private String buildUserMessage(JsonNode positionAnalysis, JsonNode resumeProfile, int count,
-                                    List<String> types, String topic, int offset, int totalBatches,
-                                    boolean compact) {
+                                    List<String> types, String topic, int offset, int batchIndex,
+                                    int totalBatches, boolean compact) {
         StringBuilder user = new StringBuilder();
         if (!topic.isEmpty()) {
             user.append("出题主题（所有题目必须紧扣该主题）：").append(topic).append("\n");
@@ -327,10 +345,8 @@ public class AiQuestionGenAgent {
         user.append("。");
         if (types != null && !types.isEmpty()) {
             user.append("期望题型：").append(String.join("/", types)).append("。");
-        }
-        if (compact) {
-            user.append("\n请输出精简 JSON：每题 content 与 referenceAnswer 各不超过 150 字，"
-                    + "不要 Markdown 围栏与解释，确保 JSON 完整闭合。");
+        } else if (totalBatches > 1) {
+            user.append("本批侧重方向：").append(BATCH_ANGLES[(batchIndex - 1) % BATCH_ANGLES.length]).append("。");
         }
         if (positionAnalysis != null && !positionAnalysis.isNull() && positionAnalysis.isObject()) {
             user.append("\n目标职位 JD 分析：\n").append(positionAnalysis.toString());
@@ -341,6 +357,15 @@ public class AiQuestionGenAgent {
         if (topic.isEmpty() && (positionAnalysis == null || positionAnalysis.isNull())
                 && (resumeProfile == null || resumeProfile.isNull())) {
             user.append("\n未提供主题、职位与简历信息，请按常见求职方向出题。");
+        }
+        if (compact) {
+            user.append("\n输出要求（最高优先级）：只输出一个 JSON 对象，以 {\"questions\":[ 开头、以 ]} 结尾；"
+                    + "不要输出任何 Markdown 标题、解释、代码块围栏或 JSON 以外的文字；"
+                    + "每题 content 与 referenceAnswer 各不超过 150 字，字符串内换行用 \\n 转义，确保 JSON 完整闭合。");
+        } else {
+            user.append("\n输出要求（最高优先级）：只输出一个 JSON 对象，以 {\"questions\":[ 开头、以 ]} 结尾；"
+                    + "不要输出任何 Markdown 标题、解释、代码块围栏或 JSON 以外的文字；"
+                    + "每题 content 与 referenceAnswer 控制在 200 字以内，字符串内换行用 \\n 转义。");
         }
         return user.toString();
     }

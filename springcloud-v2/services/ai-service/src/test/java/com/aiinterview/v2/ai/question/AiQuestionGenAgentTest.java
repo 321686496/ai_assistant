@@ -6,6 +6,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -98,11 +100,16 @@ class AiQuestionGenAgentTest {
     @Test
     void 十道题分批并行生成且主题传入提示词() {
         when(gateway.chat(anyString(), contains("出题主题（所有题目必须紧扣该主题）：Python"),
-                eq(true), anyInt(), anyDouble(), isNull()))
+                anyBoolean(), anyInt(), anyDouble(), isNull()))
                 .thenAnswer(invocation -> {
                     String user = invocation.getArgument(1);
-                    int start = user.contains("第 5~7 题") ? 10 : user.contains("第 8~10 题") ? 20 : 0;
-                    int size = user.contains("第 1~4 题") ? 4 : 3;
+                    Matcher matcher = Pattern.compile("本批为第 (\\d+)~(\\d+) 题").matcher(user);
+                    int start = 0;
+                    int size = 3;
+                    if (matcher.find()) {
+                        start = Integer.parseInt(matcher.group(1)) - 1;
+                        size = Integer.parseInt(matcher.group(2)) - start;
+                    }
                     StringBuilder json = new StringBuilder("{\"questions\":[");
                     for (int i = start; i < start + size; i++) {
                         if (i > start) json.append(',');
@@ -122,16 +129,16 @@ class AiQuestionGenAgentTest {
 
     @Test
     void 截断JSON可打捞完整题目且部分批次失败仍能产出() {
-        when(gateway.chat(anyString(), anyString(), eq(true), anyInt(), eq(0.4), isNull()))
+        when(gateway.chat(anyString(), anyString(), anyBoolean(), anyInt(), eq(0.4), isNull()))
                 .thenAnswer(invocation -> {
                     String user = invocation.getArgument(1);
-                    if (user.contains("第 1~4 题")) {
+                    if (user.contains("第 1~3 题")) {
                         return "{\"questions\":[{\"title\":\"完整题\",\"content\":\"有内容\",\"type\":\"CONCEPT\"},"
                                 + "{\"title\":\"残尾题\",\"content\":\"被截断";
                     }
                     throw new AiGateway.AiUnavailableException("模型调用失败：request timed out");
                 });
-        when(gateway.chat(anyString(), anyString(), eq(true), anyInt(), eq(0.2), isNull()))
+        when(gateway.chat(anyString(), anyString(), anyBoolean(), anyInt(), eq(0.2), isNull()))
                 .thenThrow(new AiGateway.AiUnavailableException("模型调用失败：request timed out"));
 
         JsonNode result = agent.generate("u-1", "rid", null, null, 10, null, null);
@@ -142,8 +149,25 @@ class AiQuestionGenAgentTest {
     }
 
     @Test
+    void 跨批次重复标题会被去重() {
+        stubChat("""
+                {"questions":[
+                  {"title":"装饰器实现","content":"内容 A"},
+                  {"title":"装饰器 实现","content":"内容 B"},
+                  {"title":"生成器","content":"内容 A"}
+                ]}""");
+
+        JsonNode result = agent.generate("u-1", "rid", null, null, 10, null, null);
+
+        assertThat(result.path("questions").size()).isEqualTo(1);
+    }
+
+    @Test
     void 批次拆分均衡() {
-        assertThat(AiQuestionGenAgent.splitBatches(10)).hasSize(3);
+        List<int[]> ten = AiQuestionGenAgent.splitBatches(10);
+        assertThat(ten).hasSize(4);
+        assertThat(ten.stream().mapToInt(batch -> batch[1]).sum()).isEqualTo(10);
+        assertThat(ten.stream().mapToInt(batch -> batch[1]).max().orElse(0)).isEqualTo(3);
         assertThat(AiQuestionGenAgent.splitBatches(5)).hasSize(2);
         assertThat(AiQuestionGenAgent.splitBatches(3)).hasSize(1);
     }
