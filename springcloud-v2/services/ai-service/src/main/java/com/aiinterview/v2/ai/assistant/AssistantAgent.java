@@ -141,7 +141,7 @@ public class AssistantAgent {
         ArrayNode calls = (ArrayNode) trace.path("calls");
         StringBuilder thinking = new StringBuilder();
         List<ChatMessage> messages = new ArrayList<>();
-        messages.add(SystemMessage.from(systemPrompt));
+        messages.add(SystemMessage.from(dynamicSystemPrompt()));
         messages.addAll(history);
         int seq = 0;
         for (int round = 0; round <= MAX_TOOL_ROUNDS; round++) {
@@ -399,6 +399,12 @@ public class AssistantAgent {
         trace.put("thinking", "");
         trace.putArray("calls");
         return trace;
+    }
+
+    /** 将后台当前启用的工具清单追加到系统提示词，防止引导调用已停用或未配置的工具。 */
+    private String dynamicSystemPrompt() {
+        return systemPrompt + "\n\n—— 当前可用工具（只能调用以下清单内的工具，禁止调用清单外的工具；"
+                + "若能力不在清单中，直接告知用户该能力当前未启用）——\n" + toolCatalog();
     }
 
     private String toolCatalog() {

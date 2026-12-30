@@ -13,7 +13,11 @@ import {
 import { showToast } from "../components/Toast";
 import { Shell } from "../components/Shell";
 
-const emptyForm = { companyId: "", positionId: "", resumeId: "", expectedSalary: "", notes: "" };
+const emptyForm = { companyName: "", positionId: "", resumeId: "", expectedSalary: "", notes: "" };
+
+function normalizeCompanyName(value: string): string {
+  return value.trim().toLowerCase();
+}
 
 function PipelineContent() {
   const [apps, setApps] = useState<ApplicationView[] | null>(null);
@@ -32,7 +36,9 @@ function PipelineContent() {
     get<unknown>("/career/applications")
       .then((raw) => setApps(normalizeApplications(raw)))
       .catch((e) => showToast(errText(e), true));
-    get<unknown>("/career/companies").then((raw) => setCompanies(normalizeCompanies(raw))).catch(() => {});
+    get<unknown>("/career/companies")
+      .then((raw) => setCompanies(normalizeCompanies(raw)))
+      .catch((e) => showToast(errText(e), true));
     get<unknown>("/career/positions").then((raw) => setPositions(normalizePositions(raw))).catch(() => {});
     get<unknown>("/career/resumes").then((raw) => setResumes(normalizeResumes(raw))).catch(() => {});
   }, []);
@@ -53,19 +59,32 @@ function PipelineContent() {
 
   const companyNames = new Map(companies.map((c) => [c.id, c.name]));
   const positionTitles = new Map(positions.map((p) => [p.id, p.title]));
+  const companyKey = normalizeCompanyName(form.companyName);
+  // 个人公司优先于公共公司；未匹配时按新公司处理
+  const matchedCompany = companies.find((c) => !c.global && normalizeCompanyName(c.name) === companyKey)
+    ?? companies.find((c) => normalizeCompanyName(c.name) === companyKey);
+  const selectedCompanyId = matchedCompany && !matchedCompany.global ? matchedCompany.id : "";
 
   async function create() {
-    if (!form.companyId || !form.positionId) { showToast("公司与职位必选", true); return; }
+    const name = form.companyName.trim();
+    if (!name || !form.positionId) { showToast("公司名称与职位必填", true); return; }
     setCreating(true);
     try {
+      // 公共公司或新输入的公司：自动建档（后端同名幂等），获取个人公司 ID
+      let companyId = matchedCompany && !matchedCompany.global ? matchedCompany.id : "";
+      if (!companyId) {
+        const created = await post<{ id?: string }>("/career/companies", { name });
+        if (!created?.id) throw new Error("公司创建失败，请重试");
+        companyId = created.id;
+      }
       await post("/career/applications", {
-        companyId: form.companyId,
+        companyId,
         positionId: form.positionId,
         resumeId: form.resumeId || undefined,
         expectedSalary: form.expectedSalary.trim() || undefined,
         notes: form.notes.trim() || undefined,
       });
-      showToast("申请已创建（意向）");
+      showToast(matchedCompany ? "申请已创建（意向）" : `已新建公司「${name}」并创建申请`);
       setForm(emptyForm);
       load();
     } catch (e) {
@@ -122,13 +141,12 @@ function PipelineContent() {
       <section className="card" style={{ padding: 16 }}>
         <div className="section-title" style={{ marginTop: 0 }}>新建申请</div>
         <div className="career-form-grid">
-          <label>公司 *<select value={form.companyId} onChange={(e) => setForm({ ...form, companyId: e.target.value, positionId: "" })}>
-            <option value="">选择公司</option>
-            {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select></label>
+          <label>公司 *<input value={form.companyName} list="pipeline-company-options"
+            onChange={(e) => setForm({ ...form, companyName: e.target.value, positionId: "" })}
+            placeholder="输入公司名称，或从列表选择" /></label>
           <label>职位 *<select value={form.positionId} onChange={(e) => setForm({ ...form, positionId: e.target.value })}>
             <option value="">选择职位</option>
-            {positions.filter((p) => !form.companyId || p.companyId === form.companyId || !p.companyId)
+            {positions.filter((p) => !selectedCompanyId || p.companyId === selectedCompanyId || !p.companyId)
               .map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
           </select></label>
           <label>简历<select value={form.resumeId} onChange={(e) => setForm({ ...form, resumeId: e.target.value })}>
@@ -137,6 +155,19 @@ function PipelineContent() {
           </select></label>
           <label>期望薪资<input value={form.expectedSalary} onChange={(e) => setForm({ ...form, expectedSalary: e.target.value })} placeholder="如 25k-35k" /></label>
         </div>
+        <datalist id="pipeline-company-options">
+          {companies.map((c) => <option key={c.id} value={c.name}>{c.global ? "公共公司" : "我的公司"}</option>)}
+        </datalist>
+        {companyKey && !matchedCompany && (
+          <p className="hint" style={{ marginTop: 6 }}>
+            将自动新建公司「{form.companyName.trim()}」并关联本次申请；如需补充行业/规模等信息，可前往 <Link href="/positions">职位 · 公司字典</Link>。
+          </p>
+        )}
+        {companies.length === 0 && (
+          <p className="hint" style={{ marginTop: 6 }}>
+            公司列表为空，可直接输入公司名称继续创建申请，或先到 <Link href="/positions">职位 · 公司字典</Link> 维护。
+          </p>
+        )}
         <label className="hint" style={{ display: "grid", gap: 4 }}>备注<input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="内推人、投递渠道等" /></label>
         <div style={{ marginTop: 10 }}>
           <button onClick={create} disabled={creating}>{creating ? "创建中…" : "创建申请"}</button>

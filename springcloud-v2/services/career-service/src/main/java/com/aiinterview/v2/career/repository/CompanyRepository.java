@@ -11,4 +11,12 @@ public interface CompanyRepository extends JpaRepository<Company, String> {
     List<Company> findByUserIdOrderByCreatedAtDesc(String userId);
 
     Optional<Company> findByIdAndUserId(String id, String userId);
+
+    List<Company> findByIsGlobalTrueOrderByNameAsc();
+
+    Optional<Company> findByNameAndUserId(String name, String userId);
+
+    Optional<Company> findByNameAndIsGlobalTrue(String name);
+
+    Optional<Company> findByIdAndIsGlobalTrue(String id);
 }

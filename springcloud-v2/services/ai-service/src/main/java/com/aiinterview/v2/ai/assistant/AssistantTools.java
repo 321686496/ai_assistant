@@ -52,6 +52,8 @@ public class AssistantTools {
     private final RoundBriefingAgent briefingAgent;
     private final ObjectMapper mapper;
     private final RestClient knowledgeClient;
+    private final AgentToolRegistry registry;
+    private final CustomToolExecutor executor;
 
     public AssistantTools(CareerInternalClient career, QuestionInternalClient questions,
                           InterviewInternalClient interviews, AssistantActionService actions,
@@ -59,12 +61,26 @@ public class AssistantTools {
                           RestClient.Builder restClientBuilder,
                           @Value("${ai.knowledge.service-url:http://localhost:8085}") String knowledgeServiceUrl,
                           @Value("${ai.security.internal-token:dev-only-secret-change-me-please}") String internalToken) {
+        this(career, questions, interviews, actions, briefingAgent, mapper, restClientBuilder,
+                knowledgeServiceUrl, internalToken, null, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AssistantTools(CareerInternalClient career, QuestionInternalClient questions,
+                          InterviewInternalClient interviews, AssistantActionService actions,
+                          RoundBriefingAgent briefingAgent, ObjectMapper mapper,
+                          RestClient.Builder restClientBuilder,
+                          @Value("${ai.knowledge.service-url:http://localhost:8085}") String knowledgeServiceUrl,
+                          @Value("${ai.security.internal-token:dev-only-secret-change-me-please}") String internalToken,
+                          AgentToolRegistry registry, CustomToolExecutor executor) {
         this.career = career;
         this.questions = questions;
         this.interviews = interviews;
         this.actions = actions;
         this.briefingAgent = briefingAgent;
         this.mapper = mapper;
+        this.registry = registry;
+        this.executor = executor;
         // knowledge 内部搜索沿用 prepare 包同款 RestClient + 内部令牌写法
         this.knowledgeClient = restClientBuilder.clone().baseUrl(knowledgeServiceUrl)
                 .defaultHeader(SecurityHeaders.INTERNAL_TOKEN, internalToken).build();
@@ -84,11 +100,19 @@ public class AssistantTools {
     }
 
     public boolean isHighRisk(String name) {
-        return TOOL_CREATE_MOCK_INTERVIEW.equals(name);
+        return registry != null ? registry.isHighRisk(name) : TOOL_CREATE_MOCK_INTERVIEW.equals(name);
     }
 
-    /** 8 个工具定义（名称/描述/参数 schema 为计划⑤展示合同）。 */
+    /** 当前生效工具定义：后台动态启停/描述覆盖/自定义工具即时反映到模型可用清单。 */
     public List<ToolSpecification> specifications() {
+        if (registry != null) {
+            return registry.snapshot().specifications(AgentToolCatalog.Scope.ASSISTANT);
+        }
+        return builtinSpecifications();
+    }
+
+    /** 内置工具代码级定义（无配置中心时的兜底，兼容既有单元测试）。 */
+    private List<ToolSpecification> builtinSpecifications() {
         JsonObjectSchema searchKnowledge = JsonObjectSchema.builder()
                 .addStringProperty("query", "要搜索的主题、问题或关键词")
                 .addIntegerProperty("topK", "返回条数，1~10，缺省 5")
@@ -158,7 +182,20 @@ public class AssistantTools {
         long start = System.currentTimeMillis();
         ToolOutcome outcome;
         try {
-            outcome = dispatch(userId, sessionId, name, arguments == null ? mapper.createObjectNode() : arguments);
+            JsonNode args = arguments == null ? mapper.createObjectNode() : arguments;
+            if (registry != null) {
+                AgentToolRegistry.ResolvedTool resolved = registry.snapshot().find(name);
+                if (resolved == null) {
+                    String hint = AgentToolCatalog.get(name) != null ? "（已在后台停用）" : "（未配置或已停用）";
+                    outcome = failed("未知工具：" + name + hint + "，请从提供的工具清单中选择。");
+                } else if (resolved.custom() != null) {
+                    outcome = executeCustom(userId, sessionId, resolved, args);
+                } else {
+                    outcome = dispatch(userId, sessionId, name, args);
+                }
+            } else {
+                outcome = dispatch(userId, sessionId, name, args);
+            }
         } catch (Exception e) {
             log.warn("智能体工具执行失败 name={} userId={}: {}", name, userId, e.getMessage());
             outcome = failed("工具执行失败：" + e.getMessage());
@@ -170,6 +207,27 @@ public class AssistantTools {
         log.debug("智能体工具执行完成 name={} ok={} costMs={}", name, outcome.ok(),
                 System.currentTimeMillis() - start);
         return outcome;
+    }
+
+    /** 自定义 HTTP 工具：标记高危时复用确认卡片机制，否则直接代理调用。 */
+    private ToolOutcome executeCustom(String userId, String sessionId,
+                                      AgentToolRegistry.ResolvedTool resolved, JsonNode args) {
+        AgentToolRegistry.CustomToolConfig config = resolved.custom();
+        if (resolved.highRisk()) {
+            ObjectNode preview = mapper.createObjectNode();
+            preview.put("type", config.name());
+            preview.put("httpMethod", config.httpMethod());
+            preview.put("url", config.url());
+            preview.put("quotaNote", "该操作已标记为高危，需用户确认后才会执行");
+            AssistantPendingAction action = actions.createPending(userId, sessionId, config.name(), args, preview);
+            if (action == null || action.getId() == null || action.getId().isBlank()) {
+                throw new IllegalStateException("确认卡片落库失败：pendingAction 未返回 id");
+            }
+            return new ToolOutcome(true, "【需用户确认】已生成确认卡片 actionId=" + action.getId()
+                    + "，等待用户确认。请把卡片内容告知用户并等待其确认；确认前不得重复调用本工具。",
+                    "已生成确认卡片，等待用户确认", action.getId(), preview);
+        }
+        return executor.execute(config, userId, sessionId, args);
     }
 
     private ToolOutcome dispatch(String userId, String sessionId, String name, JsonNode args) {

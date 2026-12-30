@@ -207,13 +207,13 @@ function PositionsContent() {
         {(companies ?? []).map((company) => (
           <div className="list-item" key={company.id}>
             <div>
-              <div className="t">{company.name}</div>
+              <div className="t">{company.name}{company.global && <span className="badge" style={{ marginLeft: 6 }}>公共公司</span>}</div>
               <div className="meta">{[company.industry, company.size, company.website].filter(Boolean).join(" · ") || "—"}</div>
             </div>
-            <button className="ghost btn-sm" onClick={() => removeCompany(company)}>删除</button>
+            {!company.global && <button className="ghost btn-sm" onClick={() => removeCompany(company)}>删除</button>}
           </div>
         ))}
-        {companies !== null && companies.length === 0 && <p className="hint">还没有公司，先添加目标公司</p>}
+        {companies !== null && companies.length === 0 && <p className="hint">还没有公司，可在下方添加，或使用管理员预置的公共公司</p>}
         {companies === null && <p className="hint">正在加载公司…</p>}
         <div className="career-form-grid">
           <label>公司名称 *<input value={companyForm.name} onChange={(e) => setCompanyForm({ ...companyForm, name: e.target.value })} placeholder="如：字节跳动" /></label>

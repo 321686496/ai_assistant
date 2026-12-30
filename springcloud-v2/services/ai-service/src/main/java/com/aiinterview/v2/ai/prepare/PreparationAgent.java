@@ -28,9 +28,10 @@ public class PreparationAgent {
     private static final Logger log = LoggerFactory.getLogger(PreparationAgent.class);
     private static final String SYSTEM_PROMPT = """
             你是 AI 面试备战助手。用中文结合用户经历和目标，提供诚实、具体、可执行的建议。
-            需要面试资料时主动调用 search_my_interview_materials 搜索该用户的资料；需要系统方法时按需调用 load_preparation_skill。
-            用户希望制定或完善备考安排、或信息已足够时，调用 build_preparation_plan 生成结构化计划。缺少岗位、天数或薄弱项时先通过工具结果向用户澄清。
-            结合工具返回的实际内容回答，不要虚构资料、来源、技能或已完成的计划。工具最多连续调用三轮，之后直接总结。
+            只能调用下方「当前可用工具」中列出的工具，禁止调用未列出的工具。
+            结合工具返回的实际内容回答，不要虚构资料、来源、技能或已完成的计划。
+            用户希望制定或完善备考安排、或信息已足够时，使用计划类工具生成结构化计划；缺少岗位、天数或薄弱项时先向用户澄清。
+            工具最多连续调用三轮，之后直接总结。
             """;
     private static final int MAX_TOOL_ROUNDS = 3;
 
@@ -38,30 +39,54 @@ public class PreparationAgent {
     private final PreparationMcpClient mcp;
     private final ObjectMapper mapper;
     private final RestClient knowledgeClient;
+    private final com.aiinterview.v2.ai.assistant.AgentToolRegistry registry;
+    private final com.aiinterview.v2.ai.assistant.CustomToolExecutor executor;
 
     public PreparationAgent(AiGateway gateway, PreparationMcpClient mcp, ObjectMapper mapper,
                             RestClient.Builder restClientBuilder,
                             @Value("${ai.knowledge.service-url:http://localhost:8085}") String knowledgeServiceUrl,
                             @Value("${ai.security.internal-token:dev-only-secret-change-me-please}") String internalToken) {
+        this(gateway, mcp, mapper, restClientBuilder, knowledgeServiceUrl, internalToken, null, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public PreparationAgent(AiGateway gateway, PreparationMcpClient mcp, ObjectMapper mapper,
+                            RestClient.Builder restClientBuilder,
+                            @Value("${ai.knowledge.service-url:http://localhost:8085}") String knowledgeServiceUrl,
+                            @Value("${ai.security.internal-token:dev-only-secret-change-me-please}") String internalToken,
+                            com.aiinterview.v2.ai.assistant.AgentToolRegistry registry,
+                            com.aiinterview.v2.ai.assistant.CustomToolExecutor executor) {
         this.gateway = gateway;
         this.mcp = mcp;
         this.mapper = mapper;
+        this.registry = registry;
+        this.executor = executor;
         this.knowledgeClient = restClientBuilder.clone().baseUrl(knowledgeServiceUrl)
                 .defaultHeader(com.aiinterview.v2.common.security.SecurityHeaders.INTERNAL_TOKEN, internalToken).build();
     }
 
     public Reply reply(String userId, List<ChatMessage> history) {
-        List<ToolSpecification> tools = new ArrayList<>(builtInSpecifications());
-        try {
-            mcp.specification().ifPresent(specification -> {
-                tools.removeIf(tool -> tool.name().equals(specification.name()));
-                tools.add(specification);
-            });
-        } catch (Exception e) {
-            log.warn("MCP 工具不可用，仅使用内置工具：{}", e.getMessage());
+        com.aiinterview.v2.ai.assistant.AgentToolRegistry.Snapshot snapshot =
+                registry == null ? null : registry.snapshot();
+        List<ToolSpecification> tools = new ArrayList<>(snapshot == null
+                ? builtInSpecifications()
+                : snapshot.specifications(com.aiinterview.v2.ai.assistant.AgentToolCatalog.Scope.PREPARATION));
+        if (snapshot == null || snapshot.find("search_public_interview_wiki") != null) {
+            try {
+                mcp.specification().ifPresent(specification -> {
+                    tools.removeIf(tool -> tool.name().equals(specification.name()));
+                    tools.add(specification);
+                });
+            } catch (Exception e) {
+                log.warn("MCP 工具不可用，仅使用内置工具：{}", e.getMessage());
+            }
         }
+        String catalog = tools.stream()
+                .map(tool -> "- " + tool.name() + "：" + tool.description())
+                .collect(java.util.stream.Collectors.joining("\n"));
         List<ChatMessage> messages = new ArrayList<>();
-        messages.add(dev.langchain4j.data.message.SystemMessage.from(SYSTEM_PROMPT));
+        messages.add(dev.langchain4j.data.message.SystemMessage.from(
+                SYSTEM_PROMPT + "\n\n当前可用工具：\n" + catalog));
         messages.addAll(history);
         var artifacts = mapper.createObjectNode();
         var sources = artifacts.putArray("sources");
@@ -78,7 +103,7 @@ public class PreparationAgent {
             }
             messages.add(answer);
             for (ToolExecutionRequest request : answer.toolExecutionRequests()) {
-                String result = executeTool(request, userId, sources, artifacts);
+                String result = executeTool(request, userId, snapshot, sources, artifacts);
                 invokedTools.add(request.name());
                 messages.add(ToolExecutionResultMessage.from(request, result));
             }
@@ -109,15 +134,28 @@ public class PreparationAgent {
                         .parameters(planParameters).build());
     }
 
-    private String executeTool(ToolExecutionRequest request, String userId, com.fasterxml.jackson.databind.node.ArrayNode sources,
+    private String executeTool(ToolExecutionRequest request, String userId,
+                               com.aiinterview.v2.ai.assistant.AgentToolRegistry.Snapshot snapshot,
+                               com.fasterxml.jackson.databind.node.ArrayNode sources,
                                com.fasterxml.jackson.databind.node.ObjectNode artifacts) {
         try {
-            JsonNode input = mapper.readTree(request.arguments());
+            JsonNode input = mapper.readTree(request.arguments() == null || request.arguments().isBlank()
+                    ? "{}" : request.arguments());
+            if (snapshot != null) {
+                com.aiinterview.v2.ai.assistant.AgentToolRegistry.ResolvedTool resolved = snapshot.find(request.name());
+                if (resolved == null) {
+                    return "工具执行失败：未知工具或已在后台停用：" + request.name();
+                }
+                if (resolved.custom() != null) {
+                    return executor.execute(resolved.custom(), userId, null, input).modelResult();
+                }
+            }
             return switch (request.name()) {
                 case "search_my_interview_materials" -> searchMaterials(userId, input, sources);
                 case "load_preparation_skill" -> loadSkill(input);
                 case "build_preparation_plan" -> buildPlan(input, artifacts);
-                default -> searchPublicWiki(input, sources);
+                case "search_public_interview_wiki" -> searchPublicWiki(input, sources);
+                default -> "工具执行失败：未知工具：" + request.name();
             };
         } catch (Exception e) {
             return "工具执行失败：" + e.getMessage();

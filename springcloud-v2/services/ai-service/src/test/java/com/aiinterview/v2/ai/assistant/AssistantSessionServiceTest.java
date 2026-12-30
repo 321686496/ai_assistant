@@ -12,9 +12,13 @@ import dev.langchain4j.data.message.UserMessage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -35,19 +39,36 @@ class AssistantSessionServiceTest {
     private AssistantSessionRepository sessionRepository;
     private AssistantMessageRepository messageRepository;
     private AssistantAgent agent;
+    private TransactionTemplate tx;
     private AssistantSessionService service;
     private AssistantSession session;
+    private List<AssistantMessage> savedMessages;
 
     @BeforeEach
     void setUp() {
         sessionRepository = mock(AssistantSessionRepository.class);
         messageRepository = mock(AssistantMessageRepository.class);
         agent = mock(AssistantAgent.class);
-        service = new AssistantSessionService(sessionRepository, messageRepository, agent, MAPPER);
+        tx = mock(TransactionTemplate.class);
+        when(tx.execute(any())).thenAnswer(invocation ->
+                ((TransactionCallback<?>) invocation.getArgument(0)).doInTransaction(null));
+        org.mockito.Mockito.doAnswer(invocation -> {
+            ((Consumer<?>) invocation.getArgument(0)).accept(null);
+            return null;
+        }).when(tx).executeWithoutResult(any());
+        service = new AssistantSessionService(sessionRepository, messageRepository, agent, MAPPER, tx);
         session = AssistantSession.create("s-1", "u-1");
+        savedMessages = new java.util.ArrayList<>();
         when(sessionRepository.findByIdForUpdate("s-1")).thenReturn(Optional.of(session));
+        when(sessionRepository.findById("s-1")).thenReturn(Optional.of(session));
         when(sessionRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
-        when(messageRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(messageRepository.save(any())).thenAnswer(invocation -> {
+            AssistantMessage message = invocation.getArgument(0);
+            savedMessages.add(message);
+            return message;
+        });
+        when(messageRepository.findById(anyString())).thenAnswer(invocation ->
+                savedMessages.stream().filter(m -> m.getId().equals(invocation.getArgument(0))).findFirst());
         when(messageRepository.findBySessionIdOrderByCreatedAtAscIdAsc("s-1")).thenReturn(List.of());
     }
 
@@ -140,7 +161,7 @@ class AssistantSessionServiceTest {
     @Test
     void 流式发送委托replyStream并下发回调后落库() throws Exception {
         AssistantAgent.StreamListener listener = mock(AssistantAgent.StreamListener.class);
-        when(agent.replyStream(eq("u-1"), eq("s-1"), anyList(), eq("NATIVE"), eq(listener)))
+        when(agent.replyStream(eq("u-1"), eq("s-1"), anyList(), eq("NATIVE"), any()))
                 .thenAnswer(invocation -> {
                     AssistantAgent.StreamListener sink = invocation.getArgument(4);
                     sink.onThinkingDelta("先查申请进度");
@@ -155,8 +176,49 @@ class AssistantSessionServiceTest {
 
         assertThat(view.assistantMessage().content()).isEqualTo("你的申请在面试中");
         assertThat(view.assistantMessage().toolCalls().path("thinking").asText()).isEqualTo("先查申请进度");
+        assertThat(view.assistantMessage().status()).isEqualTo(AssistantMessage.STATUS_COMPLETE);
         verify(agent, never()).reply(anyString(), anyString(), anyList(), anyString());
-        verify(messageRepository, org.mockito.Mockito.times(2)).save(any());
+        verify(messageRepository, org.mockito.Mockito.times(3)).save(any());
+    }
+
+    /** 回归：模型调用开始前用户消息与流式占位回复必须先落库，刷新页面才不会丢失 */
+    @Test
+    void 流式发送在模型调用前先提交用户消息与占位回复() throws Exception {
+        AssistantAgent.StreamListener listener = mock(AssistantAgent.StreamListener.class);
+        when(agent.replyStream(eq("u-1"), eq("s-1"), anyList(), eq("NATIVE"), any()))
+                .thenAnswer(invocation -> {
+                    assertThat(savedMessages).hasSize(2);
+                    assertThat(savedMessages.get(0).getRole()).isEqualTo("user");
+                    assertThat(savedMessages.get(0).getRequestId()).isEqualTo("req-early");
+                    assertThat(savedMessages.get(1).isStreaming()).isTrue();
+                    assertThat(session.getTitle()).isEqualTo("刷新不丢消息");
+                    return new AssistantAgent.Reply("回答内容",
+                            MAPPER.readTree("{\"rounds\":0,\"thinking\":\"\",\"calls\":[]}"), "NATIVE");
+                });
+
+        service.sendStream("u-1", "s-1", "req-early", "刷新不丢消息", listener);
+
+        assertThat(savedMessages).hasSize(3);
+        assertThat(savedMessages.get(2).isStreaming()).isFalse();
+        assertThat(savedMessages.get(2).getContent()).isEqualTo("回答内容");
+        assertThat(savedMessages.get(2).getReplyToId()).isEqualTo(savedMessages.get(0).getId());
+    }
+
+    /** 回归：流式异常时封口占位回复，避免刷新后永远停在「生成中」 */
+    @Test
+    void 流式异常时解除占位回复的生成中状态() {
+        when(agent.replyStream(eq("u-1"), eq("s-1"), anyList(), eq("NATIVE"), any()))
+                .thenThrow(new IllegalStateException("boom"));
+
+        assertThatThrownBy(() -> service.sendStream("u-1", "s-1", "req-fail", "你好", null))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(savedMessages).hasSize(3);
+        assertThat(savedMessages.get(2).isStreaming()).isFalse();
+        InOrder order = org.mockito.Mockito.inOrder(messageRepository, agent);
+        order.verify(messageRepository, org.mockito.Mockito.times(2)).save(any());
+        order.verify(agent).replyStream(anyString(), anyString(), anyList(), anyString(), any());
+        order.verify(messageRepository).save(any());
     }
 
     @Test
@@ -180,7 +242,7 @@ class AssistantSessionServiceTest {
     @Test
     void 流式模型不可用时兜底降级且保留思考字段() {
         AssistantAgent.StreamListener listener = mock(AssistantAgent.StreamListener.class);
-        when(agent.replyStream(eq("u-1"), eq("s-1"), anyList(), eq("NATIVE"), eq(listener)))
+        when(agent.replyStream(eq("u-1"), eq("s-1"), anyList(), eq("NATIVE"), any()))
                 .thenThrow(new AiGateway.AiUnavailableException("connection refused"));
 
         AssistantSessionService.SendMessageView view = service.sendStream("u-1", "s-1", "req-s3",

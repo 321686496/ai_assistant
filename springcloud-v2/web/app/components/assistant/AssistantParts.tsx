@@ -604,6 +604,9 @@ export const MessageItem = memo(function MessageItem({
           ) : (
             <RichText content={message.content} />
           ))}
+        {message.role === "assistant" && !isLive && message.status === "STREAMING" && (
+          <p className="assistant-streaming-hint">正在生成中，内容会自动同步…</p>
+        )}
         {message.role === "assistant" && <ReferencesBlock references={references} variant="dock" />}
         {message.role === "assistant" && (
           <ToolGroup
@@ -643,6 +646,9 @@ export const MessageItem = memo(function MessageItem({
           variant="full"
         />
         {hasContent && <RichText content={message.content} />}
+        {!isLive && message.status === "STREAMING" && (
+          <p className="assistant-streaming-hint">正在生成中，刷新后会自动同步最新内容…</p>
+        )}
         <ReferencesBlock references={references} variant="full" />
         <ToolGroup
           calls={calls}

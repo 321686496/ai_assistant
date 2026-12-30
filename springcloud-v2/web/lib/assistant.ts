@@ -74,6 +74,8 @@ export interface AssistantMessage {
   content: string;
   toolCalls: AssistantToolCalls | null;
   createdAt: number;
+  /** STREAMING 表示服务端仍在生成，刷新后可继续轮询获取最新内容 */
+  status?: "STREAMING" | "COMPLETE";
 }
 
 export interface ConfirmError {
@@ -209,6 +211,7 @@ export function normalizeAssistantMessage(raw: unknown): AssistantMessage {
     content: strOf(r.content),
     toolCalls: role === "user" ? null : normalizeToolCalls(r.toolCalls),
     createdAt: toEpochSeconds(r.createdAt) ?? 0,
+    status: r.status === "STREAMING" ? "STREAMING" : "COMPLETE",
   };
 }
 

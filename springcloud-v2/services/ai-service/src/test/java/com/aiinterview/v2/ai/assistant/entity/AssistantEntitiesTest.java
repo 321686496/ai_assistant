@@ -52,6 +52,20 @@ class AssistantEntitiesTest {
         assertThat(assistant.getReplyToId()).isEqualTo("m-1");
         assertThat(assistant.getRequestId()).isNull();
         assertThat(assistant.isAssistant()).isTrue();
+        assertThat(assistant.getStatus()).isEqualTo(AssistantMessage.STATUS_COMPLETE);
+    }
+
+    @Test
+    void 流式占位回复可增量更新与封口() {
+        AssistantMessage streaming = AssistantMessage.assistantStreaming("m-3", "s-1", "m-1");
+        assertThat(streaming.isStreaming()).isTrue();
+        assertThat(streaming.getContent()).isEmpty();
+        streaming.updateStreaming("前半段", "{\"rounds\":1,\"thinking\":\"\",\"calls\":[]}");
+        assertThat(streaming.isStreaming()).isTrue();
+        assertThat(streaming.getContent()).isEqualTo("前半段");
+        streaming.complete("完整回答", "{\"rounds\":0,\"thinking\":\"\",\"calls\":[]}");
+        assertThat(streaming.isStreaming()).isFalse();
+        assertThat(streaming.getContent()).isEqualTo("完整回答");
     }
 
     @Test

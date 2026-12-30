@@ -100,7 +100,8 @@ export function isAppStatus(value: unknown): value is ApplicationStatus {
 // ---------- career 类型与归一化 ----------
 
 export interface CompanyView {
-  id: string; name: string; industry: string; size: string; website: string; notes: string; createdAt: number;
+  id: string; name: string; industry: string; size: string; website: string; notes: string;
+  global: boolean; createdAt: number;
 }
 
 export interface PositionAnalysis {
@@ -187,7 +188,7 @@ export function normalizeCompany(raw: unknown): CompanyView {
   const r = asRecord(raw);
   return {
     id: strOf(r.id), name: strOf(r.name), industry: strOf(r.industry), size: strOf(r.size),
-    website: strOf(r.website), notes: strOf(r.notes), createdAt: epochOf(r.createdAt),
+    website: strOf(r.website), notes: strOf(r.notes), global: boolOf(r.global), createdAt: epochOf(r.createdAt),
   };
 }
 

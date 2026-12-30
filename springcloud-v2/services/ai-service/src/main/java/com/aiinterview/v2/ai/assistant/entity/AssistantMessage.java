@@ -10,10 +10,14 @@ import java.time.Instant;
 /**
  * 智能体消息。user 消息携带 requestId（幂等键）；assistant 消息通过 replyToId 关联其回答的
  * user 消息（幂等重放取回），toolCallsJson 落库每轮工具调用溯源。
+ * status=STREAMING 表示流式生成中的占位消息，刷新页面时仍可见并持续跟随最新落库内容。
  */
 @Entity
 @Table(name = "assistant_messages")
 public class AssistantMessage {
+
+    public static final String STATUS_STREAMING = "STREAMING";
+    public static final String STATUS_COMPLETE = "COMPLETE";
 
     @Id
     @Column(length = 36)
@@ -36,6 +40,9 @@ public class AssistantMessage {
 
     @Column(name = "tool_calls_json", nullable = false, columnDefinition = "text")
     private String toolCallsJson = "{}";
+
+    @Column(nullable = false, length = 16)
+    private String status = STATUS_COMPLETE;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
@@ -63,12 +70,36 @@ public class AssistantMessage {
         message.role = "assistant";
         message.content = content;
         message.toolCallsJson = toolCallsJson == null || toolCallsJson.isBlank() ? "{}" : toolCallsJson;
+        message.status = STATUS_COMPLETE;
         message.createdAt = Instant.now();
         return message;
     }
 
+    /** 流式生成开始时创建的占位回复，刷新页面后可立即看到当前进度 */
+    public static AssistantMessage assistantStreaming(String id, String sessionId, String replyToId) {
+        AssistantMessage message = assistant(id, sessionId, replyToId, "", "{}");
+        message.status = STATUS_STREAMING;
+        return message;
+    }
+
+    /** 流式增量落库：只更新内容与已收集的推理/工具轨迹 */
+    public void updateStreaming(String content, String toolCallsJson) {
+        this.content = content == null ? "" : content;
+        this.toolCallsJson = toolCallsJson == null || toolCallsJson.isBlank() ? "{}" : toolCallsJson;
+    }
+
+    /** 流式结束：写入最终内容与完整工具轨迹并解除生成中状态 */
+    public void complete(String content, String toolCallsJson) {
+        updateStreaming(content, toolCallsJson);
+        this.status = STATUS_COMPLETE;
+    }
+
     public boolean isAssistant() {
         return "assistant".equals(role);
+    }
+
+    public boolean isStreaming() {
+        return STATUS_STREAMING.equals(status);
     }
 
     public String getId() {
@@ -97,6 +128,10 @@ public class AssistantMessage {
 
     public String getToolCallsJson() {
         return toolCallsJson;
+    }
+
+    public String getStatus() {
+        return status;
     }
 
     public Instant getCreatedAt() {

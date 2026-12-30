@@ -122,6 +122,29 @@ export function useAssistantChat({ active, trackSessions }: AssistantChatOptions
     }
   }, []);
 
+  // 刷新页面时若服务端仍在生成，轮询已落库的增量内容直到状态变为 COMPLETE
+  const hasStreamingMessage = useMemo(
+    () => messages.some((item) => item.status === "STREAMING"),
+    [messages],
+  );
+  useEffect(() => {
+    if (!active || !sessionId || !hasStreamingMessage || sending) return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      fetchMessages(sessionId)
+        .then((list) => {
+          if (!cancelled) setMessages(list);
+        })
+        .catch(() => {
+          /* 轮询失败不打扰当前页面，下一轮继续尝试 */
+        });
+    }, 1800);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [active, sessionId, hasStreamingMessage, sending]);
+
   useEffect(() => {
     if (!trackSessions) return;
     void refreshSessions();

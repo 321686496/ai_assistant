@@ -8,12 +8,13 @@
  * - pendingActionId 非空表示待确认动作（create_mock_interview），展示预览并调用确认端点；
  * - 确认失败仍为 HTTP 200，按 status / result.ok 判定成败并在卡片内联展示。
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import AssistantStage from "./assistant/AssistantStage";
 import { Composer, MessageItem } from "./assistant/AssistantParts";
 import { useAssistantChat } from "./assistant/useAssistantChat";
+import { useIsomorphicLayoutEffect, useStickToBottom } from "./assistant/useStickToBottom";
 
 type Mode = "closed" | "dock" | "full";
 const MODE_KEY = "assistant-mode";
@@ -31,11 +32,23 @@ export default function AssistantDock() {
       return "dock";
     }
   });
-  const bottomRef = useRef<HTMLDivElement>(null);
   // 自增即让悬浮窗输入框重新聚焦（新会话后）
   const [focusTick, setFocusTick] = useState(0);
+  // 发送/切换会话时强制贴底，与流式内容跟随解耦
+  const [scrollTick, setScrollTick] = useState(0);
 
   const chat = useAssistantChat({ active: mode !== "closed", trackSessions: mode === "full" });
+  const scrollResetKey = `${mode}|${chat.sessionId}|${scrollTick}`;
+  const { scrollRef, pinned, onScroll, stick, scrollToBottom } =
+    useStickToBottom(scrollResetKey);
+
+  const handleSend = useCallback(
+    (preset?: string) => {
+      setScrollTick((value) => value + 1);
+      void chat.send(preset);
+    },
+    [chat.send],
+  );
 
   useEffect(() => {
     try {
@@ -81,9 +94,10 @@ export default function AssistantDock() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [mode, minimize]);
 
-  useEffect(() => {
-    if (mode === "dock") bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [mode, chat.messages, chat.liveMessage, chat.confirmResults]);
+  // 仅在贴底时跟随流式输出；用户上滑看历史时保持当前位置
+  useIsomorphicLayoutEffect(() => {
+    if (mode === "dock") stick();
+  }, [mode, chat.messages, chat.liveMessage, chat.confirmResults, stick]);
 
   // 放大形态下点击跳转后还原为悬浮窗，避免全屏弹层挡住目标页面
   const jump = useCallback(
@@ -143,6 +157,7 @@ export default function AssistantDock() {
                   if (chat.sending) return;
                   chat.newSession();
                   setFocusTick((value) => value + 1);
+                  setScrollTick((value) => value + 1);
                 }}
                 disabled={chat.sending}
               >
@@ -153,46 +168,70 @@ export default function AssistantDock() {
               </button>
             </div>
           </header>
-          <div className="assistant-messages">
-            {chat.historyLoading && chat.messages.length === 0 ? (
-              <p className="hint" role="status">
-                正在加载对话…
-              </p>
-            ) : chat.messages.length === 0 && !chat.sending ? (
-              <p className="hint">
-                可以问我求职流程与系统用法，或让我检索知识库、生成题组、创建模拟面试、生成面试前情提要。涉及配额的操作会先给出确认卡片。
-              </p>
-            ) : null}
-            {chat.messages.map((message) => (
-              <MessageItem
-                key={message.id}
-                message={message}
-                variant="dock"
-                confirmingActionId={chat.confirmingActionId}
-                confirmResults={chat.confirmResults}
-                onConfirm={chat.confirm}
-                onJump={jump}
-              />
-            ))}
-            {chat.liveMessage && chat.liveMeta && (
-              <MessageItem
-                key="live"
-                message={chat.liveMessage}
-                live={chat.liveMeta}
-                variant="dock"
-                confirmingActionId={chat.confirmingActionId}
-                confirmResults={chat.confirmResults}
-                onConfirm={chat.confirm}
-                onJump={jump}
-              />
+          <div className="assistant-messages-wrap">
+            <div className="assistant-messages" ref={scrollRef} onScroll={onScroll}>
+              {chat.historyLoading && chat.messages.length === 0 ? (
+                <p className="hint" role="status">
+                  正在加载对话…
+                </p>
+              ) : chat.messages.length === 0 && !chat.sending ? (
+                <p className="hint">
+                  可以问我求职流程与系统用法，或让我检索知识库、生成题组、创建模拟面试、生成面试前情提要。涉及配额的操作会先给出确认卡片。
+                </p>
+              ) : null}
+              {chat.messages.map((message) => (
+                <MessageItem
+                  key={message.id}
+                  message={message}
+                  variant="dock"
+                  confirmingActionId={chat.confirmingActionId}
+                  confirmResults={chat.confirmResults}
+                  onConfirm={chat.confirm}
+                  onJump={jump}
+                />
+              ))}
+              {chat.liveMessage && chat.liveMeta && (
+                <MessageItem
+                  key="live"
+                  message={chat.liveMessage}
+                  live={chat.liveMeta}
+                  variant="dock"
+                  confirmingActionId={chat.confirmingActionId}
+                  confirmResults={chat.confirmResults}
+                  onConfirm={chat.confirm}
+                  onJump={jump}
+                />
+              )}
+            </div>
+            {!pinned && (
+              <button
+                type="button"
+                className="assistant-jump-bottom"
+                onClick={scrollToBottom}
+                aria-label="回到最新消息"
+              >
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 5v14M5 12l7 7 7-7" />
+                </svg>
+                回到最新{chat.sending ? " · 生成中" : ""}
+              </button>
             )}
-            <div ref={bottomRef} />
           </div>
           <Composer
             variant="dock"
             value={chat.input}
             onChange={chat.setInput}
-            onSend={chat.send}
+            onSend={handleSend}
             sending={chat.sending}
             focusTick={focusTick}
           />
@@ -207,6 +246,7 @@ export default function AssistantDock() {
           sessions={chat.sessions}
           sessionsLoaded={chat.sessionsLoaded}
           sessionId={chat.sessionId}
+          scrollResetKey={scrollResetKey}
           sending={chat.sending}
           historyLoading={chat.historyLoading}
           input={chat.input}
@@ -214,11 +254,17 @@ export default function AssistantDock() {
           confirmResults={chat.confirmResults}
           user={user ? { nickname: user.nickname, email: user.email } : null}
           onInputChange={chat.setInput}
-          onSend={chat.send}
+          onSend={handleSend}
           onConfirm={chat.confirm}
           onJump={jump}
-          onNewSession={chat.newSession}
-          onSelectSession={chat.selectSession}
+          onNewSession={() => {
+            setScrollTick((value) => value + 1);
+            chat.newSession();
+          }}
+          onSelectSession={(id) => {
+            setScrollTick((value) => value + 1);
+            chat.selectSession(id);
+          }}
           onMinimize={minimize}
           onClose={close}
         />

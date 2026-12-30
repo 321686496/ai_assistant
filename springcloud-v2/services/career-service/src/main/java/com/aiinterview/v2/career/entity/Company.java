@@ -34,6 +34,10 @@ public class Company {
     @Column(nullable = false, columnDefinition = "text")
     private String notes = "";
 
+    /** 公共公司由管理端维护，供用户一键选用；不直接作为申请的公司归属。 */
+    @Column(name = "is_global", nullable = false)
+    private boolean isGlobal = false;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -45,6 +49,17 @@ public class Company {
 
     public static Company create(String id, String userId, String name, String industry,
                                  String size, String website, String notes) {
+        return create(id, userId, name, industry, size, website, notes, false);
+    }
+
+    /** 管理端预置的公共公司，user_id 使用空串占位（列非空，但不归属任何用户）。 */
+    public static Company createGlobal(String id, String name, String industry,
+                                       String size, String website, String notes) {
+        return create(id, "", name, industry, size, website, notes, true);
+    }
+
+    private static Company create(String id, String userId, String name, String industry,
+                                  String size, String website, String notes, boolean isGlobal) {
         Company company = new Company();
         Instant now = Instant.now();
         company.id = id;
@@ -54,6 +69,7 @@ public class Company {
         company.size = orEmpty(size);
         company.website = orEmpty(website);
         company.notes = orEmpty(notes);
+        company.isGlobal = isGlobal;
         company.createdAt = now;
         company.updatedAt = now;
         return company;
@@ -108,6 +124,10 @@ public class Company {
 
     public String getNotes() {
         return notes;
+    }
+
+    public boolean isGlobal() {
+        return isGlobal;
     }
 
     public Instant getCreatedAt() {

@@ -4,9 +4,10 @@
  * 放大对话形态（全屏）：左侧会话侧栏（新对话 + 历史会话）+ 右侧对话主区。
  * 纯展示组件，状态与动作全部由 AssistantDock 通过 props 注入，与悬浮窗共享同一份会话。
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ActionConfirmView, AssistantMessage, AssistantSession } from "@/lib/assistant";
 import { Composer, EmptyThread, MessageItem, type MessageLiveState } from "./AssistantParts";
+import { useIsomorphicLayoutEffect, useStickToBottom } from "./useStickToBottom";
 
 const DAY = 86400;
 
@@ -52,6 +53,8 @@ export interface AssistantStageProps {
   sessions: AssistantSession[];
   sessionsLoaded: boolean;
   sessionId: string;
+  /** 发送/切换会话等动作变化时强制贴底 */
+  scrollResetKey: string;
   sending: boolean;
   historyLoading: boolean;
   input: string;
@@ -75,6 +78,7 @@ export default function AssistantStage({
   sessions,
   sessionsLoaded,
   sessionId,
+  scrollResetKey,
   sending,
   historyLoading,
   input,
@@ -91,7 +95,8 @@ export default function AssistantStage({
   onClose,
 }: AssistantStageProps) {
   const rootRef = useRef<HTMLDivElement>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const { scrollRef, pinned, onScroll, stick, scrollToBottom } =
+    useStickToBottom(scrollResetKey);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // 自增即让输入框重新聚焦：新对话、切换会话、点击推荐问法后都把光标交还输入框
   const [focusTick, setFocusTick] = useState(0);
@@ -103,9 +108,10 @@ export default function AssistantStage({
   const firstAsk = messages.find((item) => item.role === "user")?.content.trim() ?? "";
   const title = activeSession?.title || (firstAsk ? firstAsk.slice(0, 20) : "新对话");
 
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, liveMessage, historyLoading, confirmResults]);
+  // 仅在用户处于底部时跟随新增内容；主动上滑查看历史后不再强行拉回
+  useIsomorphicLayoutEffect(() => {
+    stick();
+  }, [messages, liveMessage, historyLoading, confirmResults, stick]);
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     // 窄屏抽屉打开时，Esc 先收起抽屉，不直接还原整个对话
@@ -327,48 +333,77 @@ export default function AssistantStage({
           </div>
         </header>
 
-        <div className="assistant-stage-scroll">
-          <div className="assistant-thread">
-            {historyLoading && messages.length === 0 ? (
-              <p className="assistant-thread-hint" role="status">
-                正在加载对话…
-              </p>
-            ) : messages.length === 0 && !sending ? (
-              <EmptyThread
-                onPick={(prompt) => {
-                  onSend(prompt);
-                  focusComposer();
-                }}
-              />
-            ) : (
-              <>
-                {messages.map((message) => (
-                  <MessageItem
-                    key={message.id}
-                    message={message}
-                    variant="full"
-                    confirmingActionId={confirmingActionId}
-                    confirmResults={confirmResults}
-                    onConfirm={onConfirm}
-                    onJump={onJump}
-                  />
-                ))}
-                {liveMessage && liveMeta && (
-                  <MessageItem
-                    key="live"
-                    message={liveMessage}
-                    live={liveMeta}
-                    variant="full"
-                    confirmingActionId={confirmingActionId}
-                    confirmResults={confirmResults}
-                    onConfirm={onConfirm}
-                    onJump={onJump}
-                  />
-                )}
-              </>
-            )}
-            <div ref={bottomRef} />
+        <div className="assistant-stage-scroll-wrap">
+          <div
+            className="assistant-stage-scroll"
+            ref={scrollRef}
+            onScroll={onScroll}
+          >
+            <div className="assistant-thread">
+              {historyLoading && messages.length === 0 ? (
+                <p className="assistant-thread-hint" role="status">
+                  正在加载对话…
+                </p>
+              ) : messages.length === 0 && !sending ? (
+                <EmptyThread
+                  onPick={(prompt) => {
+                    onSend(prompt);
+                    focusComposer();
+                  }}
+                />
+              ) : (
+                <>
+                  {messages.map((message) => (
+                    <MessageItem
+                      key={message.id}
+                      message={message}
+                      variant="full"
+                      confirmingActionId={confirmingActionId}
+                      confirmResults={confirmResults}
+                      onConfirm={onConfirm}
+                      onJump={onJump}
+                    />
+                  ))}
+                  {liveMessage && liveMeta && (
+                    <MessageItem
+                      key="live"
+                      message={liveMessage}
+                      live={liveMeta}
+                      variant="full"
+                      confirmingActionId={confirmingActionId}
+                      confirmResults={confirmResults}
+                      onConfirm={onConfirm}
+                      onJump={onJump}
+                    />
+                  )}
+                </>
+              )}
+            </div>
           </div>
+          {!pinned && (
+            <button
+              type="button"
+              className="assistant-jump-bottom"
+              onClick={scrollToBottom}
+              aria-label="回到最新消息"
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v14M5 12l7 7 7-7" />
+              </svg>
+              回到最新
+              {sending ? " · 生成中" : ""}
+            </button>
+          )}
         </div>
 
         <div className="assistant-stage-composer">

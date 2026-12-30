@@ -29,13 +29,24 @@ public class AssistantActionService {
     private final AssistantPendingActionRepository repository;
     private final InterviewInternalClient interviewClient;
     private final ObjectMapper mapper;
+    private final AgentToolRegistry registry;
+    private final CustomToolExecutor executor;
 
     public AssistantActionService(AssistantPendingActionRepository repository,
                                   InterviewInternalClient interviewClient,
                                   ObjectMapper mapper) {
+        this(repository, interviewClient, mapper, null, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AssistantActionService(AssistantPendingActionRepository repository,
+                                  InterviewInternalClient interviewClient,
+                                  ObjectMapper mapper, AgentToolRegistry registry, CustomToolExecutor executor) {
         this.repository = repository;
         this.interviewClient = interviewClient;
         this.mapper = mapper;
+        this.registry = registry;
+        this.executor = executor;
     }
 
     public record ConfirmResult(String actionId, String status, String toolName, JsonNode result, ApiError error) {
@@ -59,6 +70,9 @@ public class AssistantActionService {
             throw BusinessException.conflict("ACTION_NOT_PENDING", "该动作已处理，不能重复确认");
         }
         JsonNode args = parse(action.getArgumentsJson());
+        if (!AssistantTools.TOOL_CREATE_MOCK_INTERVIEW.equals(action.getToolName())) {
+            return confirmCustomTool(action, userId, sessionId, args);
+        }
         try {
             ApiResponse<InterviewInternalClient.MockInterviewPayload> response = interviewClient.mockCreate(
                     new InterviewInternalClient.MockInterviewCommand(userId,
@@ -88,6 +102,32 @@ public class AssistantActionService {
             return fail(action, new ApiError(e.getCode(), e.getMessage()));
         } catch (Exception e) {
             log.warn("智能体确认动作执行异常 actionId={}: {}", actionId, e.getMessage());
+            return fail(action, new ApiError("TOOL_EXECUTION_FAILED", String.valueOf(e.getMessage())));
+        }
+    }
+
+    /** 自定义高危工具的用户确认执行：按工具名取当前生效配置，复用同一确认卡片状态机。 */
+    private ConfirmResult confirmCustomTool(AssistantPendingAction action, String userId,
+                                            String sessionId, JsonNode args) {
+        AgentToolRegistry.CustomToolConfig config = registry == null
+                ? null : registry.enabledCustom(action.getToolName());
+        if (config == null || !config.highRisk()) {
+            return fail(action, new ApiError("TOOL_NOT_ALLOWED", "该工具当前不可确认执行"));
+        }
+        try {
+            AssistantTools.ToolOutcome outcome = executor.execute(config, userId, sessionId, args);
+            if (!outcome.ok()) {
+                return fail(action, new ApiError("TOOL_EXECUTION_FAILED", outcome.modelResult()));
+            }
+            ObjectNode result = mapper.createObjectNode();
+            result.put("ok", true);
+            result.put("modelResult", outcome.modelResult() == null ? ""
+                    : outcome.modelResult().substring(0, Math.min(outcome.modelResult().length(), 2000)));
+            result.put("summary", outcome.summary() == null ? "" : outcome.summary());
+            action.markExecuted(result.toString());
+            return new ConfirmResult(action.getId(), "EXECUTED", action.getToolName(), result, null);
+        } catch (Exception e) {
+            log.warn("自定义高危工具确认执行异常 actionId={}: {}", action.getId(), e.getMessage());
             return fail(action, new ApiError("TOOL_EXECUTION_FAILED", String.valueOf(e.getMessage())));
         }
     }

@@ -15,11 +15,12 @@ public final class CompanyDtos {
     }
 
     public record CompanyView(String id, String name, String industry, String size, String website,
-                              String notes, Instant createdAt) {
+                              String notes, boolean global, Instant createdAt) {
 
         public static CompanyView of(Company company) {
             return new CompanyView(company.getId(), company.getName(), company.getIndustry(),
-                    company.getSize(), company.getWebsite(), company.getNotes(), company.getCreatedAt());
+                    company.getSize(), company.getWebsite(), company.getNotes(),
+                    company.isGlobal(), company.getCreatedAt());
         }
     }
 
