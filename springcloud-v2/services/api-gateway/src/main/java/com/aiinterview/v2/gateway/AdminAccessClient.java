@@ -15,11 +15,14 @@ import java.util.List;
 @Component
 public class AdminAccessClient {
     private final WebClient client;
+    private final Duration timeout;
 
     public AdminAccessClient(@Qualifier("discoveryWebClientBuilder") WebClient.Builder builder,
-                             @Value("${ai.security.internal-token}") String internalToken) {
+                             @Value("${ai.security.internal-token}") String internalToken,
+                             @Value("${ai.security.admin-access-timeout:8s}") Duration timeout) {
         this.client = builder.baseUrl("http://admin-service")
                 .defaultHeader(SecurityHeaders.INTERNAL_TOKEN, internalToken).build();
+        this.timeout = timeout;
     }
 
     public record Access(boolean superAdmin, List<String> permissions) {}
@@ -30,6 +33,6 @@ public class AdminAccessClient {
                 .filter(result -> result.success() && result.data() != null && result.data().permissions() != null)
                 .map(ApiResponse::data)
                 .switchIfEmpty(Mono.error(new IllegalStateException("No authorization result")))
-                .timeout(Duration.ofSeconds(3));
+                .timeout(timeout);
     }
 }

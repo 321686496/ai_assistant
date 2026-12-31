@@ -7,6 +7,8 @@ import com.aiinterview.v2.common.security.JwtVerificationException;
 import com.aiinterview.v2.common.security.SecurityHeaders;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.Ordered;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.HttpHeaders;
@@ -30,6 +32,7 @@ import java.util.Set;
 @Component
 public class JwtAuthFilter implements GlobalFilter, Ordered {
 
+    private static final Logger log = LoggerFactory.getLogger(JwtAuthFilter.class);
     private static final Set<String> PUBLIC_PATHS = Set.of(
             "/api/v2/auth/register",
             "/api/v2/auth/login"
@@ -76,6 +79,7 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
         }
         return adminAccess.resolve(claims.userId())
                 .map(java.util.Optional::of)
+                .doOnError(error -> log.warn("后台权限查询失败，userId={}，原因：{}", claims.userId(), error.toString()))
                 .onErrorReturn(java.util.Optional.empty())
                 .defaultIfEmpty(java.util.Optional.empty())
                 .flatMap(result -> {
