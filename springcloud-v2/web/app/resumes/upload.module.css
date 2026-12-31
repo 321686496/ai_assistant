@@ -1,0 +1,88 @@
+.upload {
+  margin-block: 20px 28px;
+}
+
+.dropzone {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: clamp(24px, 4vw, 44px) 16px;
+  text-align: center;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-card);
+}
+
+.dropzone[data-dragging="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.uploadIcon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.dropzone h2,
+.listHeading {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+.dropzone p {
+  margin: 0;
+  color: var(--text-dim);
+}
+
+.dropzone button {
+  margin-top: 4px;
+  min-height: 44px;
+}
+
+.selection {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  margin-top: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-card);
+}
+
+.fileDetails {
+  display: grid;
+  flex: 1 1 12rem;
+  min-width: 0;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.actions button {
+  min-height: 44px;
+}
+
+.error {
+  margin: 10px 0 0;
+  color: var(--red);
+  overflow-wrap: anywhere;
+}
+
+.listHeading {
+  margin-bottom: 10px;
+}
