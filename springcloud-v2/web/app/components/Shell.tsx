@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import { useAdminAccess } from "@/lib/admin-access";
+import { planLabel } from "@/lib/format";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./Providers";
 
@@ -98,11 +99,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
           {focused ? <Link href="/home" className="brand"><Logo />返回工作台</Link> : <span className="workspace-location">{pathname.startsWith("/report/") ? "面试复盘" : allNav.find((item) => item.href === pathname)?.label}</span>}
           <div className="top-right">
             {user && (
-              <Link href="/billing" className="quota-chip" title="剩余面试时长与复盘次数">
+              <Link href="/billing" className="quota-chip" title="剩余面试时长、复盘次数与简历解析次数">
                 <span className="num">{user.quota_minutes}</span> 分钟
                 <i className="sep" />
                 <span className="num">{user.report_credits}</span> 次复盘
-                {user.plan !== "free" && <span className="badge">{user.plan}</span>}
+                <i className="sep" />
+                <span className="num">{user.resume_parse_credits}</span> 次解析
+                {user.plan !== "free" && <span className="badge">{planLabel(user.plan)}</span>}
               </Link>
             )}
             <ThemeToggle />

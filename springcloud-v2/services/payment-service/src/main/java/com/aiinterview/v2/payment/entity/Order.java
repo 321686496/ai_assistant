@@ -43,6 +43,21 @@ public class Order {
     @Column(name = "grant_ref", length = 64)
     private String grantRef;
 
+    @Column(name = "plan_name", nullable = false, length = 128)
+    private String planName = "";
+
+    @Column(name = "duration_days")
+    private Integer durationDays;
+
+    @Column(name = "quota_minutes")
+    private Integer quotaMinutes;
+
+    @Column(name = "report_credits")
+    private Integer reportCredits;
+
+    @Column(name = "resume_parse_credits")
+    private Integer resumeParseCredits;
+
     protected Order() {
     }
 
@@ -55,6 +70,16 @@ public class Order {
         order.status = OrderStateMachine.PENDING;
         order.channel = channel;
         return order;
+    }
+
+    /** 下单时快照套餐名称与权益，后续套餐调整不影响历史订单展示与发放。 */
+    public void snapshotPlan(String planName, int durationDays, int quotaMinutes,
+                             int reportCredits, int resumeParseCredits) {
+        this.planName = planName == null ? "" : planName;
+        this.durationDays = durationDays;
+        this.quotaMinutes = quotaMinutes;
+        this.reportCredits = reportCredits;
+        this.resumeParseCredits = resumeParseCredits;
     }
 
     public void markPaid() {
@@ -104,5 +129,25 @@ public class Order {
 
     public String getGrantRef() {
         return grantRef;
+    }
+
+    public String getPlanName() {
+        return planName;
+    }
+
+    public Integer getDurationDays() {
+        return durationDays;
+    }
+
+    public Integer getQuotaMinutes() {
+        return quotaMinutes;
+    }
+
+    public Integer getReportCredits() {
+        return reportCredits;
+    }
+
+    public Integer getResumeParseCredits() {
+        return resumeParseCredits;
     }
 }

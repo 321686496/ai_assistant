@@ -26,6 +26,7 @@ interface AdminUser {
   plan: string;
   quotaMinutes: number;
   reportCredits: number;
+  resumeParseCredits: number;
   active: boolean;
   admin: boolean;
   createdAt: number;
@@ -56,6 +57,7 @@ interface Plan {
   durationDays: number;
   quotaMinutes: number;
   reportCredits: number;
+  resumeParseCredits: number;
   features: string[];
   active: boolean;
   sort: number;
@@ -106,6 +108,7 @@ function normalizeAdminUsers(raw: unknown): AdminUser[] {
     plan: String(item.plan ?? "free"),
     quotaMinutes: Number(item.quotaMinutes ?? item.quota_minutes ?? 0) || 0,
     reportCredits: Number(item.reportCredits ?? item.report_credits ?? 0) || 0,
+    resumeParseCredits: Number(item.resumeParseCredits ?? item.resume_parse_credits ?? 0) || 0,
     active: Boolean(item.active ?? item.is_active ?? true),
     admin: Boolean(item.admin ?? item.is_admin),
     createdAt: toEpoch(item.createdAt ?? item.created_at),
@@ -122,6 +125,7 @@ function normalizePlans(raw: unknown): Plan[] {
     durationDays: Number(item.durationDays ?? item.duration_days ?? 30) || 30,
     quotaMinutes: Number(item.quotaMinutes ?? item.quota_minutes ?? 0) || 0,
     reportCredits: Number(item.reportCredits ?? item.report_credits ?? 0) || 0,
+    resumeParseCredits: Number(item.resumeParseCredits ?? item.resume_parse_credits ?? 0) || 0,
     features: Array.isArray(item.features) ? item.features.map(String) : [],
     active: Boolean(item.active ?? item.is_active ?? true),
     sort: Number(item.sort ?? 0) || 0,
@@ -263,6 +267,7 @@ function UsersSection({ canWrite, superAdmin }: { canWrite: boolean; superAdmin:
         plan: editing.plan,
         quotaMinutes: editing.quotaMinutes,
         reportCredits: editing.reportCredits,
+        resumeParseCredits: editing.resumeParseCredits,
         ...(rows.find((u) => u.id === editing.id)?.active !== editing.active ? { active: editing.active } : {}),
       });
       showToast("已保存");
@@ -290,12 +295,12 @@ function UsersSection({ canWrite, superAdmin }: { canWrite: boolean; superAdmin:
         <table className="table">
           <thead>
             <tr>
-              <th>邮箱</th><th>昵称</th><th>方案</th><th>剩余时长</th><th>剩余复盘</th>
+              <th>邮箱</th><th>昵称</th><th>方案</th><th>剩余时长</th><th>剩余复盘</th><th>剩余解析</th>
               <th>状态</th><th>注册时间</th><th>操作</th>
             </tr>
           </thead>
           <tbody>
-            {rows.length === 0 && <tr><td colSpan={8} className="hint" style={{ textAlign: "center" }}>暂无用户</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={9} className="hint" style={{ textAlign: "center" }}>暂无用户</td></tr>}
             {rows.map((u) => (
               <tr key={u.id}>
                 <td>{u.email}{u.admin && <span className="badge" style={{ marginLeft: 6 }}>管理员</span>}</td>
@@ -303,6 +308,7 @@ function UsersSection({ canWrite, superAdmin }: { canWrite: boolean; superAdmin:
                 <td>{u.plan}</td>
                 <td>{u.quotaMinutes} 分</td>
                 <td>{u.reportCredits} 次</td>
+                <td>{u.resumeParseCredits} 次</td>
                 <td><span className={`badge ${u.active ? "green" : "red"}`}>{u.active ? "正常" : "已禁用"}</span></td>
                 <td className="hint">{u.createdAt ? fmtTime(u.createdAt) : "—"}</td>
                 <td>
@@ -335,6 +341,10 @@ function UsersSection({ canWrite, superAdmin }: { canWrite: boolean; superAdmin:
               <input type="number" value={editing.reportCredits} onChange={(e) => setEditing({ ...editing, reportCredits: Number(e.target.value) || 0 })} />
             </div>
             <div>
+              <label>剩余简历解析次数</label>
+              <input type="number" value={editing.resumeParseCredits} onChange={(e) => setEditing({ ...editing, resumeParseCredits: Number(e.target.value) || 0 })} />
+            </div>
+            <div>
               <label>账号状态</label>
               <select disabled={editing.admin && (!superAdmin || rows.find((u) => u.id === editing.id)?.active)} value={editing.active ? "1" : "0"} onChange={(e) => setEditing({ ...editing, active: e.target.value === "1" })}>
                 <option value="1">正常</option>
@@ -362,6 +372,7 @@ function emptyPlan(): Plan {
     durationDays: 30,
     quotaMinutes: 0,
     reportCredits: 0,
+    resumeParseCredits: 0,
     features: [],
     active: true,
     sort: 0,
@@ -416,12 +427,12 @@ function PlansSection({ canWrite }: { canWrite: boolean }) {
         <table className="table">
           <thead>
             <tr>
-              <th>code</th><th>名称</th><th>价格</th><th>有效期</th><th>时长</th><th>复盘</th><th>状态</th><th>操作</th>
+              <th>code</th><th>名称</th><th>价格</th><th>有效期</th><th>时长</th><th>复盘</th><th>解析</th><th>状态</th><th>操作</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
-              <tr><td colSpan={8} className="hint" style={{ textAlign: "center" }}>暂无方案</td></tr>
+              <tr><td colSpan={9} className="hint" style={{ textAlign: "center" }}>暂无方案</td></tr>
             )}
             {rows.map((plan) => (
               <tr key={plan.code}>
@@ -431,6 +442,7 @@ function PlansSection({ canWrite }: { canWrite: boolean }) {
                 <td>{plan.durationDays} 天</td>
                 <td>{plan.quotaMinutes} 分</td>
                 <td>{plan.reportCredits} 次</td>
+                <td>{plan.resumeParseCredits} 次</td>
                 <td><span className={`badge ${plan.active ? "green" : "amber"}`}>{plan.active ? "上架" : "下架"}</span></td>
                 <td>
                   {canWrite ? <div className="ops">
@@ -476,6 +488,10 @@ function PlansSection({ canWrite }: { canWrite: boolean }) {
             <div>
               <label>复盘次数</label>
               <input type="number" value={editing.reportCredits} onChange={(e) => setEditing({ ...editing, reportCredits: Number(e.target.value) || 0 })} />
+            </div>
+            <div>
+              <label>简历解析次数</label>
+              <input type="number" value={editing.resumeParseCredits} onChange={(e) => setEditing({ ...editing, resumeParseCredits: Number(e.target.value) || 0 })} />
             </div>
             <div>
               <label>排序（小的在前）</label>

@@ -9,7 +9,9 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * 用量流水，按次记录额度变动，便于后台统计。
+ * 权益流水：按次记录额度变动，便于用户查看权益获取与使用记录、后台统计。
+ * minutes/credits/resumeCredits 对扣减、退款、发放均为正数（方向由 kind 表示，ADMIN_ADJUST 为带符号差值）；
+ * balance* 为本次变动后的各池余额。
  */
 @Entity
 @Table(name = "usage_log")
@@ -31,11 +33,17 @@ public class UsageLog {
     @Column(nullable = false)
     private int credits;
 
+    @Column(name = "resume_credits", nullable = false)
+    private int resumeCredits;
+
     @Column(name = "balance_minutes", nullable = false)
     private int balanceMinutes;
 
     @Column(name = "balance_credits", nullable = false)
     private int balanceCredits;
+
+    @Column(name = "balance_resume_credits", nullable = false)
+    private int balanceResumeCredits;
 
     @Column(name = "ref_id", length = 96)
     private String refId;
@@ -50,13 +58,16 @@ public class UsageLog {
     }
 
     public UsageLog(String userId, String kind, int minutes, int credits,
-                    int balanceMinutes, int balanceCredits, String refId, String note) {
+                    int balanceMinutes, int balanceCredits, int resumeCredits, int balanceResumeCredits,
+                    String refId, String note) {
         this.userId = userId;
         this.kind = kind;
         this.minutes = minutes;
         this.credits = credits;
         this.balanceMinutes = balanceMinutes;
         this.balanceCredits = balanceCredits;
+        this.resumeCredits = resumeCredits;
+        this.balanceResumeCredits = balanceResumeCredits;
         this.refId = refId;
         this.note = note;
     }
@@ -81,12 +92,20 @@ public class UsageLog {
         return credits;
     }
 
+    public int getResumeCredits() {
+        return resumeCredits;
+    }
+
     public int getBalanceMinutes() {
         return balanceMinutes;
     }
 
     public int getBalanceCredits() {
         return balanceCredits;
+    }
+
+    public int getBalanceResumeCredits() {
+        return balanceResumeCredits;
     }
 
     public String getRefId() {

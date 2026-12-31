@@ -16,6 +16,10 @@ class UserProfile {
             ((j['quota_minutes'] ?? j['quotaMinutes'] as num?) ?? 0).toInt(),
         reportCredits =
             ((j['report_credits'] ?? j['reportCredits'] as num?) ?? 0).toInt(),
+        resumeParseCredits =
+            ((j['resume_parse_credits'] ?? j['resumeParseCredits'] as num?) ??
+                    0)
+                .toInt(),
         isAdmin = (j['is_admin'] ?? j['admin'] ?? false) as bool;
 
   final String id;
@@ -25,6 +29,9 @@ class UserProfile {
   final double? planExpiresAt;
   final int quotaMinutes;
   final int reportCredits;
+
+  /// 简历解析次数独立于复盘次数
+  final int resumeParseCredits;
   final bool isAdmin;
 
   /// 新版后端返回 ISO-8601 字符串，旧接口为 epoch 秒
@@ -40,11 +47,16 @@ class UserProfile {
     return null;
   }
 
-  String get planName => const {
+  String get planName =>
+      const {
         'free': '免费版',
         'pro': '专业版',
+        'max': '旗舰版',
         'team': '团队版',
-      }[plan] ?? plan;
+        'pro_monthly': '专业版（月付）',
+        'pro_yearly': '专业版（年付）',
+      }[plan] ??
+      plan;
 
   String get planExpiryText {
     if (planExpiresAt == null) return '';
@@ -91,7 +103,8 @@ class AuthState extends ChangeNotifier {
   }
 
   /// 返回错误信息；null 表示成功
-  Future<String?> register(String email, String password, String nickname) async {
+  Future<String?> register(
+      String email, String password, String nickname) async {
     try {
       final data = await ApiClient(null).post('/api/v2/auth/register',
           body: {'email': email, 'password': password, 'nickname': nickname});

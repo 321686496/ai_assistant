@@ -165,7 +165,7 @@ public class ResumeParseService {
                     operationId, QuotaKeys.RESUME_PARSE, "简历解析")));
         } catch (FeignException e) {
             if (e.status() == 402) {
-                throw BusinessException.paymentRequired("INSUFFICIENT_QUOTA", "可用额度不足");
+                throw BusinessException.paymentRequired("INSUFFICIENT_QUOTA", "简历解析次数不足，请购买套餐后再试");
             }
             if (e.status() == 403) {
                 throw BusinessException.forbidden("账号已被停用");

@@ -4,7 +4,9 @@ import java.util.Set;
 
 /**
  * AI 动作配额项 key（跨服务合同）：career-service / question-service 等服务经 user-service
- * 幂等扣减时携带。语义为"每次 AI 动作扣 1 次 credit"，key 仅用于流水记录与后台统计，不设独立余额池。
+ * 幂等扣减时携带。每次 AI 动作固定扣 1 次 credit：
+ * RESUME_PARSE 从独立的简历解析次数池（resume_parse_credits）扣除，
+ * 其余 AI 动作从复盘/AI 次数池（report_credits）扣除。key 同时用于流水记录与后台统计。
  */
 public final class QuotaKeys {
 

@@ -23,7 +23,10 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * 支付核心逻辑：套餐、下单、订单查询与回调发放权益。
@@ -60,13 +63,19 @@ public class PaymentService {
                 .filter(Plan::isActive)
                 .orElseThrow(() -> BusinessException.notFound("PLAN_NOT_FOUND", "会员方案不存在"));
         Order order = Order.pending(UUID.randomUUID().toString(), userId, plan.getCode(), plan.getPriceCents(), channel);
+        order.snapshotPlan(plan.getName(), plan.getDurationDays(), plan.getQuotaMinutes(),
+                plan.getReportCredits(), plan.getResumeParseCredits());
         orderRepository.save(order);
-        return toView(order);
+        return toView(order, plan);
     }
 
     @Transactional(readOnly = true)
     public List<OrderView> orders(String userId) {
-        return orderRepository.findByUserIdOrderByCreatedAtDesc(userId).stream().map(PaymentService::toView).toList();
+        List<Order> list = orderRepository.findByUserIdOrderByCreatedAtDesc(userId);
+        Set<String> planCodes = list.stream().map(Order::getPlanCode).collect(Collectors.toSet());
+        Map<String, Plan> plans = planRepository.findAllById(planCodes).stream()
+                .collect(Collectors.toMap(Plan::getCode, Function.identity()));
+        return list.stream().map(order -> toView(order, plans.get(order.getPlanCode()))).toList();
     }
 
     @Transactional(readOnly = true)
@@ -74,7 +83,7 @@ public class PaymentService {
         Order order = orderRepository.findById(orderId)
                 .filter(item -> item.getUserId().equals(userId))
                 .orElseThrow(() -> BusinessException.notFound("ORDER_NOT_FOUND", "订单不存在"));
-        return toView(order);
+        return toView(order, planRepository.findById(order.getPlanCode()).orElse(null));
     }
 
     /**
@@ -108,8 +117,14 @@ public class PaymentService {
         CallbackEvent event = new CallbackEvent(orderId, orderId, provider, payload);
         callbackEventRepository.saveAndFlush(event);
 
+        // 优先按订单快照发放；存量订单无快照时回退到当前套餐权益。
+        int durationDays = order.getDurationDays() == null ? plan.getDurationDays() : order.getDurationDays();
+        int minutes = order.getQuotaMinutes() == null ? plan.getQuotaMinutes() : order.getQuotaMinutes();
+        int credits = order.getReportCredits() == null ? plan.getReportCredits() : order.getReportCredits();
+        int resumeParseCredits = order.getResumeParseCredits() == null
+                ? plan.getResumeParseCredits() : order.getResumeParseCredits();
         userClient.grant(order.getUserId(), new UserClient.GrantCommand(order.getUserId(), plan.getCode(),
-                plan.getDurationDays(), plan.getQuotaMinutes(), plan.getReportCredits(), order.getId()));
+                durationDays, minutes, credits, resumeParseCredits, order.getId()));
 
         order.markPaid();
         order.assignGrantRef(order.getId());
@@ -166,13 +181,16 @@ public class PaymentService {
         boolean active = command.active() == null || command.active();
 
         Plan plan = planRepository.findById(targetCode).orElse(null);
+        // 未传简历解析次数的旧客户端更新套餐时保留原值，避免误清零。
+        int resumeParseCredits = command.resumeParseCredits() == null
+                ? (plan == null ? 0 : plan.getResumeParseCredits()) : command.resumeParseCredits();
         if (plan == null) {
             plan = Plan.create(targetCode, name, description, priceCents, durationDays, quotaMinutes,
-                    reportCredits, featuresJson, sort);
+                    reportCredits, resumeParseCredits, featuresJson, sort);
             plan.setActive(active);
         } else {
             plan.update(name, description, priceCents, durationDays, quotaMinutes, reportCredits,
-                    featuresJson, sort, active);
+                    resumeParseCredits, featuresJson, sort, active);
         }
         planRepository.save(plan);
         return toAdminView(plan);
@@ -190,18 +208,30 @@ public class PaymentService {
     private static PlanView toView(Plan plan) {
         return new PlanView(plan.getCode(), plan.getName(), plan.getDescription(), plan.getPriceCents(),
                 plan.getDurationDays(), plan.getQuotaMinutes(), plan.getReportCredits(),
-                parseFeatures(plan.getFeaturesJson()), plan.getFeaturesJson());
+                plan.getResumeParseCredits(), parseFeatures(plan.getFeaturesJson()), plan.getFeaturesJson());
     }
 
-    private static OrderView toView(Order order) {
+    private static OrderView toView(Order order, Plan plan) {
+        String planName = order.getPlanName() == null || order.getPlanName().isBlank()
+                ? (plan == null ? order.getPlanCode() : plan.getName()) : order.getPlanName();
+        int durationDays = order.getDurationDays() == null
+                ? (plan == null ? 0 : plan.getDurationDays()) : order.getDurationDays();
+        int quotaMinutes = order.getQuotaMinutes() == null
+                ? (plan == null ? 0 : plan.getQuotaMinutes()) : order.getQuotaMinutes();
+        int reportCredits = order.getReportCredits() == null
+                ? (plan == null ? 0 : plan.getReportCredits()) : order.getReportCredits();
+        int resumeParseCredits = order.getResumeParseCredits() == null
+                ? (plan == null ? 0 : plan.getResumeParseCredits()) : order.getResumeParseCredits();
         return new OrderView(order.getId(), order.getPlanCode(), order.getAmountCents(), order.getStatus(),
-                order.getChannel(), "", order.getCreatedAt(), order.getPaidAt());
+                order.getChannel(), "", order.getCreatedAt(), order.getPaidAt(), planName, durationDays,
+                quotaMinutes, reportCredits, resumeParseCredits);
     }
 
     private static AdminPlanView toAdminView(Plan plan) {
         return new AdminPlanView(plan.getCode(), plan.getName(), plan.getDescription(), plan.getPriceCents(),
                 plan.getDurationDays(), plan.getQuotaMinutes(), plan.getReportCredits(),
-                parseFeatures(plan.getFeaturesJson()), plan.isActive(), plan.getSort());
+                plan.getResumeParseCredits(), parseFeatures(plan.getFeaturesJson()), plan.isActive(),
+                plan.getSort());
     }
 
     private static String toJson(List<String> features) {

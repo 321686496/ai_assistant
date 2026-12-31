@@ -15,6 +15,7 @@ public interface UserClient {
     @PostMapping("/{userId}/grants")
     ApiResponse<Object> grant(@PathVariable("userId") String userId, @RequestBody GrantCommand command);
 
-    record GrantCommand(String userId, String plan, Integer durationDays, int minutes, int credits, String refId) {
+    record GrantCommand(String userId, String plan, Integer durationDays, int minutes, int credits,
+                        int resumeParseCredits, String refId) {
     }
 }

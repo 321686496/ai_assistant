@@ -10,6 +10,7 @@ import java.time.Instant;
 
 /**
  * 用户档案与额度账户（auth 服务负责凭据，这里只存展示信息与可用量）。
+ * 余额分为三个独立池：面试时长 quotaMinutes、复盘/AI 次数 reportCredits、简历解析次数 resumeParseCredits。
  */
 @Entity
 @Table(name = "user_profile")
@@ -37,6 +38,9 @@ public class UserProfile {
     @Column(name = "report_credits", nullable = false)
     private int reportCredits;
 
+    @Column(name = "resume_parse_credits", nullable = false)
+    private int resumeParseCredits;
+
     @Column(name = "is_active", nullable = false)
     private boolean active = true;
 
@@ -57,7 +61,7 @@ public class UserProfile {
     }
 
     public static UserProfile create(String id, String email, String nickname, boolean admin,
-                                     int quotaMinutes, int reportCredits) {
+                                     int quotaMinutes, int reportCredits, int resumeParseCredits) {
         UserProfile profile = new UserProfile();
         profile.id = id;
         profile.email = email == null ? "" : email;
@@ -65,6 +69,7 @@ public class UserProfile {
         profile.admin = admin;
         profile.quotaMinutes = quotaMinutes;
         profile.reportCredits = reportCredits;
+        profile.resumeParseCredits = resumeParseCredits;
         return profile;
     }
 
@@ -74,7 +79,19 @@ public class UserProfile {
         this.updatedAt = Instant.now();
     }
 
-    public void applyGrant(String plan, Instant expiresAt, int minutes, int credits) {
+    /** 简历解析独立扣减，不影响复盘次数。 */
+    public void applyResumeDebit(int resumeParseCredits) {
+        this.resumeParseCredits -= resumeParseCredits;
+        this.updatedAt = Instant.now();
+    }
+
+    /** 简历解析独立返还。 */
+    public void applyResumeGrant(int resumeParseCredits) {
+        this.resumeParseCredits += resumeParseCredits;
+        this.updatedAt = Instant.now();
+    }
+
+    public void applyGrant(String plan, Instant expiresAt, int minutes, int credits, int resumeParseCredits) {
         if (plan != null && !plan.isBlank()) {
             this.plan = plan;
         }
@@ -83,6 +100,7 @@ public class UserProfile {
         }
         this.quotaMinutes += minutes;
         this.reportCredits += credits;
+        this.resumeParseCredits += resumeParseCredits;
         this.updatedAt = Instant.now();
     }
 
@@ -91,7 +109,8 @@ public class UserProfile {
         this.updatedAt = Instant.now();
     }
 
-    public void updateAdminFields(String plan, Instant expiresAt, Integer quotaMinutes, Integer reportCredits, Boolean active) {
+    public void updateAdminFields(String plan, Instant expiresAt, Integer quotaMinutes, Integer reportCredits,
+                                  Integer resumeParseCredits, Boolean active) {
         if (plan != null && !plan.isBlank()) {
             this.plan = plan;
         }
@@ -103,6 +122,9 @@ public class UserProfile {
         }
         if (reportCredits != null) {
             this.reportCredits = reportCredits;
+        }
+        if (resumeParseCredits != null) {
+            this.resumeParseCredits = resumeParseCredits;
         }
         if (active != null) {
             this.active = active;
@@ -136,6 +158,10 @@ public class UserProfile {
 
     public int getReportCredits() {
         return reportCredits;
+    }
+
+    public int getResumeParseCredits() {
+        return resumeParseCredits;
     }
 
     public boolean isActive() {

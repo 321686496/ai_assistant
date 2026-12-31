@@ -7,6 +7,7 @@ export interface User {
   plan_expires_at: number | null;
   quota_minutes: number;
   report_credits: number;
+  resume_parse_credits: number;
   is_admin: boolean;
 }
 

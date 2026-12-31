@@ -10,5 +10,6 @@ public record GrantRequest(
         Integer durationDays,
         @PositiveOrZero int minutes,
         @PositiveOrZero int credits,
+        @PositiveOrZero int resumeParseCredits,
         @NotBlank @Size(max = 96) String refId) {
 }

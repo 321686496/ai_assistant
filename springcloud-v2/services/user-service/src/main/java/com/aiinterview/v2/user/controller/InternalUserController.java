@@ -72,7 +72,7 @@ public class InternalUserController {
     @PostMapping("/{id}/grants")
     public ApiResponse<ProfileView> grant(@PathVariable String id, @Valid @RequestBody GrantRequest request) {
         GrantRequest normalized = new GrantRequest(id, request.plan(), request.durationDays(),
-                request.minutes(), request.credits(), request.refId());
+                request.minutes(), request.credits(), request.resumeParseCredits(), request.refId());
         return ApiResponse.ok(quotaService.grant(normalized));
     }
 

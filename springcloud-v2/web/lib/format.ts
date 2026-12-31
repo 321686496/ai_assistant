@@ -27,6 +27,7 @@ export function planLabel(plan: string): string {
   const map: Record<string, string> = {
     free: "免费版",
     pro: "专业版",
+    max: "旗舰版",
     pro_monthly: "专业版（月付）",
     pro_yearly: "专业版（年付）",
     team: "团队版",

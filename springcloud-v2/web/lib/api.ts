@@ -227,6 +227,7 @@ export function normalizeUser(raw: unknown): User {
     plan_expires_at: toEpochSeconds(u.plan_expires_at ?? u.planExpiresAt),
     quota_minutes: num(u.quota_minutes ?? u.quotaMinutes),
     report_credits: num(u.report_credits ?? u.reportCredits),
+    resume_parse_credits: num(u.resume_parse_credits ?? u.resumeParseCredits),
     is_admin: adminFlag,
   };
 }

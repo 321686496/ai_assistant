@@ -93,7 +93,7 @@ public class AuthService {
             if (profile != null) {
                 return new UserView(profile.id(), profile.email(), profile.nickname(), account.getRole(),
                         profile.plan(), profile.planExpiresAt(), profile.quotaMinutes(),
-                        profile.reportCredits(), profile.admin());
+                        profile.reportCredits(), profile.resumeParseCredits(), profile.admin());
             }
         } catch (Exception e) {
             log.warn("读取用户套餐信息失败 userId={}：{}", account.getId(), e.getMessage());

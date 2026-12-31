@@ -16,6 +16,7 @@ public record AdminPlanCommand(@Size(max = 32) String code,
                                @JsonAlias("duration_days") Integer durationDays,
                                @JsonAlias("quota_minutes") Integer quotaMinutes,
                                @JsonAlias("report_credits") Integer reportCredits,
+                               @JsonAlias("resume_parse_credits") Integer resumeParseCredits,
                                List<String> features,
                                Integer sort,
                                @JsonAlias({"is_active", "active"}) Boolean active) {

@@ -36,6 +36,9 @@ public class Plan {
     @Column(name = "report_credits", nullable = false)
     private int reportCredits;
 
+    @Column(name = "resume_parse_credits", nullable = false)
+    private int resumeParseCredits;
+
     @Column(name = "features_json", columnDefinition = "text")
     private String featuresJson;
 
@@ -52,7 +55,8 @@ public class Plan {
     }
 
     public static Plan create(String code, String name, String description, int priceCents, int durationDays,
-                              int quotaMinutes, int reportCredits, String featuresJson, int sort) {
+                              int quotaMinutes, int reportCredits, int resumeParseCredits,
+                              String featuresJson, int sort) {
         Plan plan = new Plan();
         plan.code = code;
         plan.name = name;
@@ -61,6 +65,7 @@ public class Plan {
         plan.durationDays = durationDays;
         plan.quotaMinutes = quotaMinutes;
         plan.reportCredits = reportCredits;
+        plan.resumeParseCredits = resumeParseCredits;
         plan.featuresJson = featuresJson;
         plan.sort = sort;
         plan.active = true;
@@ -68,13 +73,14 @@ public class Plan {
     }
 
     public void update(String name, String description, int priceCents, int durationDays, int quotaMinutes,
-                       int reportCredits, String featuresJson, int sort, boolean active) {
+                       int reportCredits, int resumeParseCredits, String featuresJson, int sort, boolean active) {
         this.name = name;
         this.description = description;
         this.priceCents = priceCents;
         this.durationDays = durationDays;
         this.quotaMinutes = quotaMinutes;
         this.reportCredits = reportCredits;
+        this.resumeParseCredits = resumeParseCredits;
         this.featuresJson = featuresJson;
         this.sort = sort;
         this.active = active;
@@ -110,6 +116,10 @@ public class Plan {
 
     public int getReportCredits() {
         return reportCredits;
+    }
+
+    public int getResumeParseCredits() {
+        return resumeParseCredits;
     }
 
     public String getFeaturesJson() {

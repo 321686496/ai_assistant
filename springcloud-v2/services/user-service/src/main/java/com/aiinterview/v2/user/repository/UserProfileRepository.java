@@ -38,12 +38,13 @@ public interface UserProfileRepository extends JpaRepository<UserProfile, String
      */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(value = "insert into account.user_profile "
-            + "(id, email, nickname, plan, quota_minutes, report_credits, is_active, is_admin, created_at, updated_at, version) "
-            + "values (:id, :email, :nickname, 'free', :minutes, :credits, true, :admin, now(), now(), 0) "
+            + "(id, email, nickname, plan, quota_minutes, report_credits, resume_parse_credits, is_active, is_admin, created_at, updated_at, version) "
+            + "values (:id, :email, :nickname, 'free', :minutes, :credits, :resumeCredits, true, :admin, now(), now(), 0) "
             + "on conflict (id) do update set "
             + "email = case when excluded.email <> '' then excluded.email else account.user_profile.email end, "
             + "nickname = case when excluded.nickname <> '' then excluded.nickname else account.user_profile.nickname end, "
             + "updated_at = now()", nativeQuery = true)
     void upsert(@Param("id") String id, @Param("email") String email, @Param("nickname") String nickname,
-                @Param("admin") boolean admin, @Param("minutes") int minutes, @Param("credits") int credits);
+                @Param("admin") boolean admin, @Param("minutes") int minutes, @Param("credits") int credits,
+                @Param("resumeCredits") int resumeCredits);
 }

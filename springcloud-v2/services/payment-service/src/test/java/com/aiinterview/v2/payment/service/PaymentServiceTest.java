@@ -56,6 +56,7 @@ class PaymentServiceTest {
         lenient().when(plan.getDurationDays()).thenReturn(30);
         lenient().when(plan.getQuotaMinutes()).thenReturn(600);
         lenient().when(plan.getReportCredits()).thenReturn(30);
+        lenient().when(plan.getResumeParseCredits()).thenReturn(30);
         lenient().when(plan.getFeaturesJson()).thenReturn("[\"600 分钟面试时长\"]");
         lenient().when(plan.isActive()).thenReturn(true);
         return plan;
@@ -72,6 +73,10 @@ class PaymentServiceTest {
         assertEquals(3900, view.amountCents());
         assertEquals(OrderStateMachine.PENDING, view.status());
         assertEquals("", view.payUrl());
+        assertEquals("专业版", view.planName());
+        assertEquals(600, view.quotaMinutes());
+        assertEquals(30, view.reportCredits());
+        assertEquals(30, view.resumeParseCredits());
         ArgumentCaptor<Order> orderCaptor = ArgumentCaptor.forClass(Order.class);
         verify(orderRepository).save(orderCaptor.capture());
         assertEquals("u1", orderCaptor.getValue().getUserId());
@@ -96,6 +101,27 @@ class PaymentServiceTest {
         assertEquals("o1", captor.getValue().refId());
         assertEquals(600, captor.getValue().minutes());
         assertEquals(30, captor.getValue().credits());
+        assertEquals(30, captor.getValue().resumeParseCredits());
+    }
+
+    @Test
+    void callbackUsesOrderBenefitSnapshotWhenPlanChanged() {
+        Order order = Order.pending("o2", "u1", "pro", 3900, "dummy");
+        order.snapshotPlan("专业版（下单时）", 30, 500, 20, 25);
+        Plan plan = proPlan();
+        when(orderRepository.findForUpdate("o2")).thenReturn(Optional.of(order));
+        when(planRepository.findById("pro")).thenReturn(Optional.of(plan));
+        when(callbackEventRepository.existsById("o2")).thenReturn(false);
+        when(userClient.grant(any(), any())).thenReturn(ApiResponse.ok(null));
+
+        service().callback("dummy", "o2", 3900, "o2");
+
+        ArgumentCaptor<UserClient.GrantCommand> captor = ArgumentCaptor.forClass(UserClient.GrantCommand.class);
+        verify(userClient).grant(org.mockito.ArgumentMatchers.eq("u1"), captor.capture());
+        assertEquals(500, captor.getValue().minutes());
+        assertEquals(20, captor.getValue().credits());
+        assertEquals(25, captor.getValue().resumeParseCredits());
+        assertEquals(30, captor.getValue().durationDays());
     }
 
     @Test

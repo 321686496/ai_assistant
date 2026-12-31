@@ -34,12 +34,16 @@ import java.util.Optional;
 /**
  * 额度账户的唯一数据源：注册建档、扣减、退款、套餐发放全部在这里完成。
  * 扣减使用行级锁 + 幂等表，保证并发与重试都不会重复扣费。
+ * 余额池：quotaMinutes（面试时长）、reportCredits（复盘及其他 AI 动作）、
+ * resumeParseCredits（简历解析，独立于复盘次数）。
  */
 @Service
 public class QuotaService {
 
     public static final int FREE_MINUTES = 30;
     public static final int FREE_CREDITS = 3;
+    /** 免费版赠送的简历解析次数，与复盘次数独立。 */
+    public static final int FREE_RESUME_CREDITS = 3;
 
     /** 每次 AI 动作固定扣减的 credit 数。 */
     public static final int AI_ACTION_CREDIT = 1;
@@ -58,7 +62,7 @@ public class QuotaService {
     @Transactional
     public ProfileView sync(ProfileSyncRequest request) {
         profiles.upsert(request.userId(), nullToEmpty(request.email()), nullToEmpty(request.nickname()),
-                request.isAdmin(), FREE_MINUTES, FREE_CREDITS);
+                request.isAdmin(), FREE_MINUTES, FREE_CREDITS, FREE_RESUME_CREDITS);
         return ProfileView.of(require(request.userId()));
     }
 
@@ -96,7 +100,7 @@ public class QuotaService {
         UserProfile profile = lockOrCreate(userId);
         Optional<QuotaOperation> previous = operations.findById(request.operationId());
         if (previous.isPresent()) {
-            return QuotaView.of(previous.get());
+            return QuotaView.of(previous.get(), profile.getResumeParseCredits());
         }
         if (!profile.isActive()) {
             throw BusinessException.forbidden("账号已被停用");
@@ -109,8 +113,9 @@ public class QuotaService {
                 request.minutes(), request.credits(), profile.getQuotaMinutes(), profile.getReportCredits());
         operations.save(operation);
         usageLogs.save(new UsageLog(userId, "DEBIT", request.minutes(), request.credits(),
-                profile.getQuotaMinutes(), profile.getReportCredits(), request.operationId(), request.note()));
-        return QuotaView.of(operation);
+                profile.getQuotaMinutes(), profile.getReportCredits(), 0, profile.getResumeParseCredits(),
+                request.operationId(), request.note()));
+        return QuotaView.of(operation, profile.getResumeParseCredits());
     }
 
     @Transactional
@@ -118,25 +123,29 @@ public class QuotaService {
         UserProfile profile = lockOrCreate(userId);
         Optional<QuotaOperation> previous = operations.findById(request.operationId());
         if (previous.isPresent()) {
-            return QuotaView.of(previous.get());
+            return QuotaView.of(previous.get(), profile.getResumeParseCredits());
         }
-        profile.applyGrant(null, null, request.minutes(), request.credits());
+        profile.applyGrant(null, null, request.minutes(), request.credits(), 0);
         QuotaOperation operation = new QuotaOperation(request.operationId(), userId, "REFUND",
                 request.minutes(), request.credits(), profile.getQuotaMinutes(), profile.getReportCredits());
         operations.save(operation);
         usageLogs.save(new UsageLog(userId, "REFUND", request.minutes(), request.credits(),
-                profile.getQuotaMinutes(), profile.getReportCredits(), request.operationId(), request.note()));
-        return QuotaView.of(operation);
+                profile.getQuotaMinutes(), profile.getReportCredits(), 0, profile.getResumeParseCredits(),
+                request.operationId(), request.note()));
+        return QuotaView.of(operation, profile.getResumeParseCredits());
     }
 
     /**
-     * AI 动作幂等扣减：固定扣 1 credit，流水 kind=AI_DEBIT、refId=quotaKey 供后台统计。
+     * AI 动作幂等扣减：固定扣 1 credit。简历解析从 resumeParseCredits 独立池扣除，
+     * 其他 AI 动作（Offer 对比、入职计划、AI 出题）仍从 reportCredits 池扣除。
+     * 流水 kind=AI_DEBIT、refId=quotaKey 供后台统计。
      */
     @Transactional
     public AiQuotaView aiDebit(String userId, AiDebitRequest request) {
         if (!QuotaKeys.ALL.contains(request.quotaKey())) {
             throw BusinessException.badRequest("UNKNOWN_QUOTA_KEY", "未知的配额项：" + request.quotaKey());
         }
+        boolean resumePool = QuotaKeys.RESUME_PARSE.equals(request.quotaKey());
         UserProfile profile = lockOrCreate(userId);
         Optional<QuotaOperation> previous = operations.findById(request.operationId());
         if (previous.isPresent()) {
@@ -145,20 +154,31 @@ public class QuotaService {
         if (!profile.isActive()) {
             throw BusinessException.forbidden("账号已被停用");
         }
-        if (profile.getReportCredits() < AI_ACTION_CREDIT) {
-            throw BusinessException.paymentRequired("INSUFFICIENT_QUOTA", "可用额度不足");
+        if (resumePool) {
+            if (profile.getResumeParseCredits() < AI_ACTION_CREDIT) {
+                throw BusinessException.paymentRequired("INSUFFICIENT_QUOTA", "简历解析次数不足，请购买套餐后再试");
+            }
+            profile.applyResumeDebit(AI_ACTION_CREDIT);
+        } else {
+            if (profile.getReportCredits() < AI_ACTION_CREDIT) {
+                throw BusinessException.paymentRequired("INSUFFICIENT_QUOTA", "可用额度不足");
+            }
+            profile.applyDebit(0, AI_ACTION_CREDIT);
         }
-        profile.applyDebit(0, AI_ACTION_CREDIT);
+        int poolBalance = resumePool ? profile.getResumeParseCredits() : profile.getReportCredits();
         QuotaOperation operation = new QuotaOperation(request.operationId(), userId, "AI_DEBIT",
-                0, AI_ACTION_CREDIT, profile.getQuotaMinutes(), profile.getReportCredits());
+                0, AI_ACTION_CREDIT, profile.getQuotaMinutes(), poolBalance);
         operations.save(operation);
-        usageLogs.save(new UsageLog(userId, "AI_DEBIT", 0, AI_ACTION_CREDIT,
-                profile.getQuotaMinutes(), profile.getReportCredits(), request.quotaKey(), request.note()));
+        usageLogs.save(new UsageLog(userId, "AI_DEBIT", 0, resumePool ? 0 : AI_ACTION_CREDIT,
+                profile.getQuotaMinutes(), profile.getReportCredits(),
+                resumePool ? AI_ACTION_CREDIT : 0, profile.getResumeParseCredits(),
+                request.quotaKey(), request.note()));
         return AiQuotaView.of(operation, request.quotaKey());
     }
 
     /**
-     * AI 失败补偿退款：归还 1 次 credit，流水 kind=AI_REFUND（不计入调用量统计）。
+     * AI 失败补偿退款：归还 1 次 credit 到原扣减池（简历解析退回 resumeParseCredits），
+     * 流水 kind=AI_REFUND（不计入调用量统计）。
      * 幂等键 = 原扣减 operationId + ":refund"，重复退款只生效一次。
      */
     @Transactional
@@ -166,17 +186,25 @@ public class QuotaService {
         if (!QuotaKeys.ALL.contains(request.quotaKey())) {
             throw BusinessException.badRequest("UNKNOWN_QUOTA_KEY", "未知的配额项：" + request.quotaKey());
         }
+        boolean resumePool = QuotaKeys.RESUME_PARSE.equals(request.quotaKey());
         UserProfile profile = lockOrCreate(userId);
         Optional<QuotaOperation> previous = operations.findById(request.operationId());
         if (previous.isPresent()) {
             return AiQuotaView.of(previous.get(), request.quotaKey());
         }
-        profile.applyGrant(null, null, 0, AI_ACTION_CREDIT);
+        if (resumePool) {
+            profile.applyResumeGrant(AI_ACTION_CREDIT);
+        } else {
+            profile.applyGrant(null, null, 0, AI_ACTION_CREDIT, 0);
+        }
+        int poolBalance = resumePool ? profile.getResumeParseCredits() : profile.getReportCredits();
         QuotaOperation operation = new QuotaOperation(request.operationId(), userId, "AI_REFUND",
-                0, AI_ACTION_CREDIT, profile.getQuotaMinutes(), profile.getReportCredits());
+                0, AI_ACTION_CREDIT, profile.getQuotaMinutes(), poolBalance);
         operations.save(operation);
-        usageLogs.save(new UsageLog(userId, "AI_REFUND", 0, AI_ACTION_CREDIT,
-                profile.getQuotaMinutes(), profile.getReportCredits(), request.quotaKey(), request.note()));
+        usageLogs.save(new UsageLog(userId, "AI_REFUND", 0, resumePool ? 0 : AI_ACTION_CREDIT,
+                profile.getQuotaMinutes(), profile.getReportCredits(),
+                resumePool ? AI_ACTION_CREDIT : 0, profile.getResumeParseCredits(),
+                request.quotaKey(), request.note()));
         return AiQuotaView.of(operation, request.quotaKey());
     }
 
@@ -206,12 +234,13 @@ public class QuotaService {
                     .orElseGet(Instant::now);
             expiresAt = base.plus(request.durationDays(), ChronoUnit.DAYS);
         }
-        profile.applyGrant(request.plan(), expiresAt, request.minutes(), request.credits());
+        profile.applyGrant(request.plan(), expiresAt, request.minutes(), request.credits(),
+                request.resumeParseCredits());
         operations.save(new QuotaOperation(operationId, request.userId(), "GRANT", -request.minutes(),
                 -request.credits(), profile.getQuotaMinutes(), profile.getReportCredits()));
         usageLogs.save(new UsageLog(request.userId(), "GRANT", request.minutes(), request.credits(),
-                profile.getQuotaMinutes(), profile.getReportCredits(), request.refId(),
-                "套餐发放：" + request.plan()));
+                profile.getQuotaMinutes(), profile.getReportCredits(), request.resumeParseCredits(),
+                profile.getResumeParseCredits(), request.refId(), "套餐发放：" + request.plan()));
         return ProfileView.of(profile);
     }
 
@@ -222,8 +251,20 @@ public class QuotaService {
         if (request.durationDays() != null && request.durationDays() > 0) {
             expiresAt = Instant.now().plus(request.durationDays(), ChronoUnit.DAYS);
         }
+        int beforeMinutes = profile.getQuotaMinutes();
+        int beforeCredits = profile.getReportCredits();
+        int beforeResumeCredits = profile.getResumeParseCredits();
         profile.updateAdminFields(request.plan(), expiresAt, request.quotaMinutes(), request.reportCredits(),
-                request.active());
+                request.resumeParseCredits(), request.active());
+        int deltaMinutes = profile.getQuotaMinutes() - beforeMinutes;
+        int deltaCredits = profile.getReportCredits() - beforeCredits;
+        int deltaResumeCredits = profile.getResumeParseCredits() - beforeResumeCredits;
+        if (deltaMinutes != 0 || deltaCredits != 0 || deltaResumeCredits != 0) {
+            // 管理员调整记录带符号差值，便于用户在权益流水中看到增减方向。
+            usageLogs.save(new UsageLog(userId, "ADMIN_ADJUST", deltaMinutes, deltaCredits,
+                    profile.getQuotaMinutes(), profile.getReportCredits(), deltaResumeCredits,
+                    profile.getResumeParseCredits(), "admin", "管理员调整权益"));
+        }
         return ProfileView.of(profile);
     }
 
@@ -270,7 +311,7 @@ public class QuotaService {
         if (existing.isPresent()) {
             return existing.get();
         }
-        profiles.upsert(userId, "", "", false, FREE_MINUTES, FREE_CREDITS);
+        profiles.upsert(userId, "", "", false, FREE_MINUTES, FREE_CREDITS, FREE_RESUME_CREDITS);
         return require(userId);
     }
 
@@ -279,7 +320,7 @@ public class QuotaService {
         if (locked.isPresent()) {
             return locked.get();
         }
-        profiles.upsert(userId, "", "", false, FREE_MINUTES, FREE_CREDITS);
+        profiles.upsert(userId, "", "", false, FREE_MINUTES, FREE_CREDITS, FREE_RESUME_CREDITS);
         return profiles.findForUpdate(userId)
                 .orElseThrow(() -> BusinessException.notFound("PROFILE_NOT_FOUND", "用户不存在"));
     }

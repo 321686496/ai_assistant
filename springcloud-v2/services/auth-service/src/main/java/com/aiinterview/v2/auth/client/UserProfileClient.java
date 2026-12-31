@@ -25,6 +25,6 @@ public interface UserProfileClient {
     }
 
     record ProfilePayload(String id, String email, String nickname, String plan, Instant planExpiresAt,
-                          int quotaMinutes, int reportCredits, boolean admin) {
+                          int quotaMinutes, int reportCredits, int resumeParseCredits, boolean admin) {
     }
 }

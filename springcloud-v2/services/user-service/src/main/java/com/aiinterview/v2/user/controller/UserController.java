@@ -45,7 +45,7 @@ public class UserController {
     @GetMapping("/quota")
     public ApiResponse<QuotaView> quota() {
         ProfileView profile = quotaService.profile(UserContext.requireUserId());
-        return ApiResponse.ok(new QuotaView(profile.quotaMinutes(), profile.reportCredits()));
+        return ApiResponse.ok(profile.quota());
     }
 
     @PostMapping("/quota/check")

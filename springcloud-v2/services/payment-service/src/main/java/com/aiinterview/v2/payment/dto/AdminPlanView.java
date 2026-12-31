@@ -8,7 +8,8 @@ import java.util.List;
  * 后台套餐视图：包含上下架状态与排序，同时兼容 snake_case。
  */
 public record AdminPlanView(String code, String name, String description, int priceCents, int durationDays,
-                            int quotaMinutes, int reportCredits, List<String> features, boolean active, int sort) {
+                            int quotaMinutes, int reportCredits, int resumeParseCredits, List<String> features,
+                            boolean active, int sort) {
 
     @JsonProperty("price_cents")
     public int priceCentsSnake() {
@@ -28,6 +29,11 @@ public record AdminPlanView(String code, String name, String description, int pr
     @JsonProperty("report_credits")
     public int reportCreditsSnake() {
         return reportCredits;
+    }
+
+    @JsonProperty("resume_parse_credits")
+    public int resumeParseCreditsSnake() {
+        return resumeParseCredits;
     }
 
     @JsonProperty("is_active")
