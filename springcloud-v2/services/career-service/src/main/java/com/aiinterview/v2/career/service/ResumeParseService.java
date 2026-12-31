@@ -95,8 +95,9 @@ public class ResumeParseService {
     /**
      * analyze 重试入口：仅已有原文可触发；重新扣 1 次 resumeParse 配额。
      * requestId 保证同一请求重试不会重复扣费（幂等键 user-service 侧去重）。
+     * 不加 @Transactional：AI 生成可达 1~2 分钟，避免长时间占用数据库连接/事务；
+     * resume 的读写分别由 repository 方法独立提交。
      */
-    @Transactional
     public CareerAiGateway.AiCallResult reanalyze(String userId, String resumeId, String requestId) {
         Resume resume = resumes.findByIdAndUserId(resumeId, userId)
                 .orElseThrow(() -> BusinessException.notFound("RESUME_NOT_FOUND", "简历不存在"));

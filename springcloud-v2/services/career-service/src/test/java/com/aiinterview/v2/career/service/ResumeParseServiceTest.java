@@ -197,6 +197,30 @@ class ResumeParseServiceTest {
     }
 
     @Test
+    void ai档案失败时落库可读原因而非固定话术() {
+        Resume resume = readyResume();
+        resume.attachRawText("已有文本");
+        when(resumes.findById("r-2")).thenReturn(Optional.of(resume));
+        when(storage.download(PATH)).thenReturn("bytes".getBytes());
+        when(extractClient.extract(any()))
+                .thenReturn(ApiResponse.ok(new KnowledgeExtractClient.ExtractPayload("pdf", "已有文本")));
+        feign.Request request = feign.Request.create(feign.Request.HttpMethod.POST, "/internal/ai/career",
+                java.util.Map.of(), null, java.nio.charset.StandardCharsets.UTF_8);
+        when(aiCareerClient.parseResume(any())).thenThrow(feign.FeignException.errorStatus("parseResume",
+                feign.Response.builder().status(422).reason("unprocessable").request(request)
+                        .body("{\"success\":false,\"data\":null,\"error\":{\"code\":\"AI_NOT_CONFIGURED\","
+                                + "\"message\":\"未配置模型密钥：请在「AI 配置管理」启用配置组并填写 API Key 后重试\"}}",
+                                java.nio.charset.StandardCharsets.UTF_8)
+                        .build()));
+
+        parseService.parse("r-2");
+
+        assertThat(resume.getStatus().name()).isEqualTo("READY");
+        assertThat(resume.getError()).contains("未配置模型密钥");
+        assertThat(resume.getError()).doesNotContain("AI 服务暂不可用，可稍后重试");
+    }
+
+    @Test
     void 原文缺失时analyze返回409() {
         Resume resume = readyResume();
         when(resumes.findByIdAndUserId("r-1", USER_ID)).thenReturn(Optional.of(resume));

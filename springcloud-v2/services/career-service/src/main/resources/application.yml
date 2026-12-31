@@ -37,6 +37,12 @@ spring:
           default:
             connect-timeout: 3000
             read-timeout: 30000
+          # career Agent（简历档案/JD 分析/轮次提纲/Offer 对比/入职计划）调用推理模型，
+          # 单次耗时可达 60s，ai-service 在 JSON 不合格时还会重试一次，默认 30s 会直接判超时；
+          # 放宽到 180s 以覆盖「模型单次 60s × 最多 2 次 + 网络开销」。
+          ai-service:
+            connect-timeout: 3000
+            read-timeout: 180000
 server:
   port: ${SERVER_PORT:8089}
 ai:

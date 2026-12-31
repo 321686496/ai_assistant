@@ -94,6 +94,113 @@ class CareerAiGatewayTest {
     }
 
     @Test
+    void ai返回422降级信封时透传可读原因() {
+        when(userAiQuotaClient.aiDebit(eq(USER_ID), any(AiDebitCommand.class)))
+                .thenReturn(ApiResponse.ok(new AiQuotaPayload(8, QuotaKeys.RESUME_PARSE)));
+        String reason = "未配置模型密钥：请在「AI 配置管理」启用配置组并填写 API Key 后重试";
+        when(aiCareerClient.parseResume(any()))
+                .thenThrow(feignError(422, "{\"success\":false,\"data\":null,\"error\":{\"code\":\"AI_NOT_CONFIGURED\",\"message\":\""
+                        + reason + "\"}}"));
+
+        CareerAiGateway.AiCallResult result = gateway.call(USER_ID, null,
+                "resume-parse", "r-1", "rid-4", "简历 AI 档案",
+                () -> aiCareerClient.parseResume(null).data());
+
+        assertThat(result.generated()).isFalse();
+        assertThat(result.error()).isEqualTo(reason);
+        verify(userAiQuotaClient, org.mockito.Mockito.never()).refundQuietly(any(), any());
+    }
+
+    @Test
+    void ai返回解析失败时给出可读提示() {
+        when(aiCareerClient.parseResume(any()))
+                .thenThrow(feignError(422,
+                        "{\"success\":false,\"data\":null,\"error\":{\"code\":\"AI_PARSE_FAILED\",\"message\":\"AI 返回内容中未找到 JSON 对象\"}}"));
+
+        CareerAiGateway.AiCallResult result = gateway.call(USER_ID, null,
+                "resume-parse", "r-2", "rid-5", "简历 AI 档案",
+                () -> aiCareerClient.parseResume(null).data());
+
+        assertThat(result.generated()).isFalse();
+        assertThat(result.error()).isEqualTo("AI 返回内容不完整或格式异常，请稍后重试");
+    }
+
+    @Test
+    void ai返回模型不可用时透传原因并压缩长度() {
+        String longMessage = "模型调用失败：Request failed with status code 401 " + "x".repeat(160);
+        when(aiCareerClient.parseResume(any()))
+                .thenThrow(feignError(422,
+                        "{\"success\":false,\"data\":null,\"error\":{\"code\":\"AI_UNAVAILABLE\",\"message\":\""
+                                + longMessage + "\"}}"));
+
+        CareerAiGateway.AiCallResult result = gateway.call(USER_ID, null,
+                "resume-parse", "r-3", "rid-6", "简历 AI 档案",
+                () -> aiCareerClient.parseResume(null).data());
+
+        assertThat(result.error())
+                .startsWith("模型调用失败：Request failed with status code 401")
+                .endsWith("…")
+                .hasSize(121);
+    }
+
+    @Test
+    void ai返回401时提示检查内部令牌() {
+        when(aiCareerClient.parseResume(any()))
+                .thenThrow(feignError(401,
+                        "{\"success\":false,\"data\":null,\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"内部调用凭证无效\"}}"));
+
+        CareerAiGateway.AiCallResult result = gateway.call(USER_ID, null,
+                "resume-parse", "r-4", "rid-7", "简历 AI 档案",
+                () -> aiCareerClient.parseResume(null).data());
+
+        assertThat(result.error()).isEqualTo("AI 服务调用鉴权失败，请联系管理员检查内部令牌配置");
+    }
+
+    @Test
+    void ai调用超时时返回超时提示() {
+        Request request = Request.create(Request.HttpMethod.POST, "/internal/ai/career",
+                Map.of(), null, StandardCharsets.UTF_8);
+        when(aiCareerClient.parseResume(any()))
+                .thenThrow(new feign.RetryableException(-1, "Read timed out",
+                        Request.HttpMethod.POST, new java.net.SocketTimeoutException("Read timed out"),
+                        (Long) null, request));
+
+        CareerAiGateway.AiCallResult result = gateway.call(USER_ID, null,
+                "resume-parse", "r-5", "rid-8", "简历 AI 档案",
+                () -> aiCareerClient.parseResume(null).data());
+
+        assertThat(result.error()).isEqualTo("AI 生成耗时较长，请稍后重试");
+    }
+
+    @Test
+    void 连接被拒等非超时网络异常不误判为超时() {
+        Request request = Request.create(Request.HttpMethod.POST, "/internal/ai/career",
+                Map.of(), null, StandardCharsets.UTF_8);
+        when(aiCareerClient.parseResume(any()))
+                .thenThrow(new feign.RetryableException(-1, "Connection refused executing POST",
+                        Request.HttpMethod.POST, (Long) null, request));
+
+        CareerAiGateway.AiCallResult result = gateway.call(USER_ID, null,
+                "resume-parse", "r-7", "rid-10", "简历 AI 档案",
+                () -> aiCareerClient.parseResume(null).data());
+
+        assertThat(result.error()).isEqualTo("AI 服务暂不可用，可稍后重试");
+    }
+
+    @Test
+    void ai返回未知422错误码时回退统一话术() {
+        when(aiCareerClient.parseResume(any()))
+                .thenThrow(feignError(422,
+                        "{\"success\":false,\"data\":null,\"error\":{\"code\":\"SOMETHING_ELSE\",\"message\":\"内部细节\"}}"));
+
+        CareerAiGateway.AiCallResult result = gateway.call(USER_ID, null,
+                "resume-parse", "r-6", "rid-9", "简历 AI 档案",
+                () -> aiCareerClient.parseResume(null).data());
+
+        assertThat(result.error()).isEqualTo("AI 服务暂不可用，可稍后重试");
+    }
+
+    @Test
     void quotaKey为空时跳过扣减直接调用() {
         when(aiCareerClient.analyzeJd(any()))
                 .thenReturn(ApiResponse.ok(mapper.createObjectNode().put("ok", true)));

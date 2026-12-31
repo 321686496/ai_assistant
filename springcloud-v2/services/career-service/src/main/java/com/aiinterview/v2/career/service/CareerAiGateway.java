@@ -14,7 +14,10 @@ import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.stereotype.Component;
 
+import java.net.SocketTimeoutException;
+import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 
 /**
@@ -26,8 +29,14 @@ import java.util.function.Supplier;
 public class CareerAiGateway {
 
     private static final Logger log = LoggerFactory.getLogger(CareerAiGateway.class);
-    /** AI 侧失败对外统一话术（调用方按 generated=false 降级展示）。 */
+    /** AI 侧失败兜底话术（调用方按 generated=false 降级展示）。 */
     private static final String AI_UNAVAILABLE = "AI 服务暂不可用，可稍后重试";
+    /** 读超时（模型生成耗时超过 Feign 读取上限）单独提示，避免与配置/鉴权错误混淆。 */
+    private static final String AI_TIMEOUT = "AI 生成耗时较长，请稍后重试";
+    /** 内部调用令牌不一致时 ai-service 的 /internal/** 会返回 401，提示管理员排查配置而非重试。 */
+    private static final String AI_AUTH_FAILED = "AI 服务调用鉴权失败，请联系管理员检查内部令牌配置";
+    /** 对外展示的失败原因长度上限，避免把上游错误原文整段塞进简历 error 字段。 */
+    private static final int REASON_MAX_LENGTH = 120;
 
     /** 供测试断言最近一次 operationId（生产路径不读）。 */
     private static volatile String lastOperationId;
@@ -73,14 +82,15 @@ public class CareerAiGateway {
             refundQuietly(userId, operationId, quotaKeyOrNull, note);
             return new AiCallResult(false, null, e.getMessage() == null ? AI_UNAVAILABLE : e.getMessage());
         } catch (FeignException e) {
-            log.warn("AI 调用失败 action={} entityId={} status={} {}",
-                    action, entityId, e.status(), remoteError(e));
+            RemoteError remote = remoteError(e);
+            log.warn("AI 调用失败 action={} entityId={} status={} code={} message={} timeout={}",
+                    action, entityId, e.status(), remote.code(), remote.message(), isTimeout(e));
             refundQuietly(userId, operationId, quotaKeyOrNull, note);
-            return new AiCallResult(false, null, AI_UNAVAILABLE);
+            return new AiCallResult(false, null, userFacingError(e, remote));
         } catch (Exception e) {
             log.warn("AI 调用异常 action={} entityId={}", action, entityId, e);
             refundQuietly(userId, operationId, quotaKeyOrNull, note);
-            return new AiCallResult(false, null, AI_UNAVAILABLE);
+            return new AiCallResult(false, null, isTimeout(e) ? AI_TIMEOUT : AI_UNAVAILABLE);
         }
     }
 
@@ -127,21 +137,87 @@ public class CareerAiGateway {
         return response.data();
     }
 
-    /** 尽力解析 ai-service 返回体中的 code/message，仅用于日志。 */
-    private String remoteError(FeignException e) {
+    /**
+     * 把 ai-service 的失败响应映射为可展示的原因：
+     * 422 降级信封里的 error.code/message 是 Agent 给出的可操作说明（未配置密钥/输出格式异常等），
+     * 原实现一律吞成固定文案，导致用户反复重试却看不到真实原因。
+     */
+    private String userFacingError(FeignException e, RemoteError remote) {
+        if (isTimeout(e)) {
+            return AI_TIMEOUT;
+        }
+        if (e.status() == 401 || e.status() == 403) {
+            return AI_AUTH_FAILED;
+        }
+        String message = sanitize(remote.message());
+        return switch (remote.code()) {
+            case "AI_NOT_CONFIGURED" -> message.isBlank()
+                    ? "AI 模型尚未配置：请在「AI 配置管理」启用配置组并填写 API Key 后重试" : message;
+            case "AI_PROMPT_MISSING" -> "AI 提示词模板缺失，请联系管理员检查部署";
+            case "AI_PARSE_FAILED" -> "AI 返回内容不完整或格式异常，请稍后重试";
+            case "AI_UNAVAILABLE", "AI_GENERATION_FAILED", "EMPTY_RESUME_TEXT" ->
+                    message.isBlank() ? AI_UNAVAILABLE : message;
+            default -> AI_UNAVAILABLE;
+        };
+    }
+
+    /**
+     * 超时可能包在 Feign RetryableException 或底层 SocketTimeoutException 里，沿 cause 链判定；
+     * 只认超时信号，避免把连接被拒等其他网络故障误报为「耗时较长」。
+     */
+    private static boolean isTimeout(Throwable throwable) {
+        Throwable current = throwable;
+        for (int depth = 0; current != null && depth < 8; depth++) {
+            if (current instanceof SocketTimeoutException || current instanceof TimeoutException) {
+                return true;
+            }
+            String message = current.getMessage();
+            if (message != null) {
+                String lower = message.toLowerCase(Locale.ROOT);
+                if (lower.contains("timed out") || lower.contains("timeout")) {
+                    return true;
+                }
+            }
+            Throwable cause = current.getCause();
+            if (cause == current) {
+                break;
+            }
+            current = cause;
+        }
+        return false;
+    }
+
+    /** 压缩换行与多余空白并截断，保证原因适合直接落库/展示。 */
+    private static String sanitize(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String text = raw.replaceAll("\\s+", " ").trim();
+        if (text.length() <= REASON_MAX_LENGTH) {
+            return text;
+        }
+        return text.substring(0, REASON_MAX_LENGTH) + "…";
+    }
+
+    /** 解析 ai-service 响应体 {"success":false,"error":{"code":...,"message":...}}；非该结构返回空值。 */
+    private RemoteError remoteError(FeignException e) {
         String body = e.contentUTF8();
         if (body == null || body.isBlank()) {
-            return "响应体为空";
+            return RemoteError.EMPTY;
         }
         try {
             JsonNode error = objectMapper.readTree(body).path("error");
-            if (!error.isMissingNode()) {
-                return "code=" + error.path("code").asText("") + " message=" + error.path("message").asText("");
+            if (error.isObject()) {
+                return new RemoteError(error.path("code").asText(""), error.path("message").asText(""));
             }
         } catch (Exception ignored) {
-            // 非 JSON 响应体，直接回显原文
+            // 非 JSON 响应体（如网关 502 HTML），走兜底文案
         }
-        return body;
+        return RemoteError.EMPTY;
+    }
+
+    private record RemoteError(String code, String message) {
+        private static final RemoteError EMPTY = new RemoteError("", "");
     }
 
     /**
