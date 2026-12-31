@@ -171,4 +171,45 @@ class ResumeServiceTest {
 
         assertThat(new String(bytes)).isEqualTo("pdf-bytes");
     }
+
+    @Test
+    void 详情返回抽取原文与实时阶段() {
+        Resume resume = Resume.processing("r-1", USER_ID, 1, "简历.pdf", "pdf");
+        resume.attachRawText("姓名：张三\n技能：Java");
+        when(resumes.findByIdAndUserId("r-1", USER_ID)).thenReturn(Optional.of(resume));
+
+        ResumeView view = resumeService.get(USER_ID, "r-1");
+
+        assertThat(view.rawText()).isEqualTo("姓名：张三\n技能：Java");
+        assertThat(view.rawTextTruncated()).isFalse();
+        assertThat(view.stage()).isEqualTo("ANALYZING");
+        assertThat(view.status()).isEqualTo("PROCESSING");
+    }
+
+    @Test
+    void 列表不返回抽取原文但保留阶段() {
+        Resume noText = Resume.processing("r-1", USER_ID, 1, "a.pdf", "pdf");
+        Resume withText = Resume.processing("r-2", USER_ID, 2, "b.pdf", "pdf");
+        withText.attachRawText("已抽取文本");
+        when(resumes.findByUserIdOrderByVersionDesc(USER_ID)).thenReturn(java.util.List.of(withText, noText));
+
+        java.util.List<ResumeView> views = resumeService.list(USER_ID);
+
+        assertThat(views.get(0).rawText()).isNull();
+        assertThat(views.get(0).stage()).isEqualTo("ANALYZING");
+        assertThat(views.get(1).rawText()).isNull();
+        assertThat(views.get(1).stage()).isEqualTo("EXTRACTING");
+    }
+
+    @Test
+    void 原文超过展示上限时截断并标记() {
+        Resume resume = Resume.processing("r-1", USER_ID, 1, "长简历.txt", "txt");
+        resume.attachRawText("字".repeat(100_001));
+        when(resumes.findByIdAndUserId("r-1", USER_ID)).thenReturn(Optional.of(resume));
+
+        ResumeView view = resumeService.get(USER_ID, "r-1");
+
+        assertThat(view.rawText()).hasSize(100_000);
+        assertThat(view.rawTextTruncated()).isTrue();
+    }
 }

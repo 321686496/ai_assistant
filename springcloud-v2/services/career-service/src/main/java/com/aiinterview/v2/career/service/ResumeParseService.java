@@ -65,8 +65,9 @@ public class ResumeParseService {
     /**
      * 同步解析：MinIO 下载 → knowledge 抽取 → rawText 落库 → AI 档案 → READY。
      * 抽取阶段任何失败（存储不可用、远程解析异常）都落 FAILED 并退款，状态机不会卡在 PROCESSING。
+     * 不加 @Transactional：每次 save 独立提交，rawText 在 AI 档案生成期间即可被详情接口读到（实时查看），
+     * 同时避免 AI 调用期间长时间占用数据库事务/连接。
      */
-    @Transactional
     public void parse(String resumeId) {
         Resume resume = resumes.findById(resumeId).orElse(null);
         if (resume == null) {

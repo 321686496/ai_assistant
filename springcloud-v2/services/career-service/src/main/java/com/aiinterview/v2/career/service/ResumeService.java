@@ -50,15 +50,17 @@ public class ResumeService {
         this.objectMapper = objectMapper;
     }
 
+    /** 列表不携带抽取原文（大字段），原文通过详情接口按需获取用于实时查看。 */
     @Transactional(readOnly = true)
     public List<ResumeView> list(String userId) {
         return resumes.findByUserIdOrderByVersionDesc(userId).stream()
-                .map(this::toView).toList();
+                .map(resume -> toView(resume, false)).toList();
     }
 
+    /** 详情包含抽取原文与实时阶段，前端实时查看弹窗轮询该接口。 */
     @Transactional(readOnly = true)
     public ResumeView get(String userId, String resumeId) {
-        return toView(requireOwned(userId, resumeId));
+        return toView(requireOwned(userId, resumeId), true);
     }
 
     /**
@@ -93,7 +95,7 @@ public class ResumeService {
             Resume resume = Resume.processing(resumeId, userId, version, filename, type);
             resume.attachFilePath(path);
             resumes.save(resume);
-            ResumeView view = toView(resume);
+            ResumeView view = toView(resume, false);
             dispatchParse(resumeId);
             return view;
         } catch (BusinessException e) {
@@ -154,8 +156,8 @@ public class ResumeService {
                 .orElseThrow(() -> BusinessException.notFound("RESUME_NOT_FOUND", "简历不存在"));
     }
 
-    private ResumeView toView(Resume resume) {
-        return ResumeView.of(resume, parseJsonOrNull(resume.getProfileJson()));
+    private ResumeView toView(Resume resume, boolean includeRawText) {
+        return ResumeView.of(resume, parseJsonOrNull(resume.getProfileJson()), includeRawText);
     }
 
     private JsonNode parseJsonOrNull(String json) {

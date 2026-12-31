@@ -173,6 +173,30 @@ class ResumeParseServiceTest {
     }
 
     @Test
+    void 原文先于AI调用落库以支持实时查看() {
+        Resume resume = readyResume();
+        when(resumes.findById("r-1")).thenReturn(Optional.of(resume));
+        when(storage.download(PATH)).thenReturn("简历内容".getBytes());
+        when(extractClient.extract(any()))
+                .thenReturn(ApiResponse.ok(new KnowledgeExtractClient.ExtractPayload("pdf", "姓名：张三")));
+        java.util.List<String> timeline = new java.util.ArrayList<>();
+        when(resumes.save(any())).thenAnswer(inv -> {
+            Resume saved = inv.getArgument(0);
+            timeline.add("save:" + saved.getStatus().name() + ":" + (saved.getRawText() != null));
+            return saved;
+        });
+        when(aiCareerClient.parseResume(any())).thenAnswer(inv -> {
+            timeline.add("ai:" + resume.getStatus().name());
+            return ApiResponse.ok(mapper.createObjectNode().put("skills", "Java"));
+        });
+
+        parseService.parse("r-1");
+
+        // 原文保存（PROCESSING）先于 AI 调用提交，AI 完成后再保存 READY
+        assertThat(timeline).containsExactly("save:PROCESSING:true", "ai:PROCESSING", "save:READY:true");
+    }
+
+    @Test
     void 原文缺失时analyze返回409() {
         Resume resume = readyResume();
         when(resumes.findByIdAndUserId("r-1", USER_ID)).thenReturn(Optional.of(resume));

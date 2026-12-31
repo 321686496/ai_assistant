@@ -4,11 +4,13 @@ import { useCallback, useEffect, useRef, useState, type DragEvent } from "react"
 import { asRecord, authFetch, del, get, post } from "@/lib/api";
 import { errText } from "@/lib/format";
 import {
-  ResumeProfile, ResumeView, normalizeResumes,
+  ResumeView, normalizeResume, normalizeResumes,
   newRequestId, isoTime, strOf,
 } from "@/lib/career";
 import { showToast } from "../components/Toast";
 import { Shell } from "../components/Shell";
+import { ResumeProfileCard } from "./ResumeProfileCard";
+import { ResumeViewer } from "./ResumeViewer";
 import styles from "./upload.module.css";
 
 const resumeFormats = ["txt", "md", "pdf", "docx"];
@@ -20,85 +22,12 @@ function resumeFileSize(bytes: number) {
   return `${value.toLocaleString("zh-CN", { maximumFractionDigits: 1 })} ${unit}`;
 }
 
-/** 简历档案（计划二 §2.1），字段缺失即隐藏 */
-function ResumeProfileCard({ profile }: { profile: ResumeProfile }) {
-  return (
-    <div className="ai-card">
-      {profile.summary && <p className="hint">{profile.summary}</p>}
-      {profile.education.length > 0 && (
-        <>
-          <h4>教育经历</h4>
-          <ul className="ai-plain">
-            {profile.education.map((item, i) => (
-              <li key={i}>{[item.school, item.major, item.degree, [item.start, item.end].filter(Boolean).join(" ~ ")].filter(Boolean).join(" · ")}</li>
-            ))}
-          </ul>
-        </>
-      )}
-      {profile.experiences.length > 0 && (
-        <>
-          <h4>工作经历</h4>
-          <ul className="ai-plain">
-            {profile.experiences.map((item, i) => (
-              <li key={i}>
-                <strong>{[item.company, item.title].filter(Boolean).join(" · ")}</strong>
-                <span className="hint" style={{ marginLeft: 6 }}>{[item.start, item.end].filter(Boolean).join(" ~ ")}</span>
-                {item.highlights.length > 0 && <ul className="ai-list">{item.highlights.map((h, j) => <li key={j}>{h}</li>)}</ul>}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      {profile.projects.length > 0 && (
-        <>
-          <h4>项目经历</h4>
-          <ul className="ai-plain">
-            {profile.projects.map((item, i) => (
-              <li key={i}>
-                <strong>{[item.name, item.role].filter(Boolean).join(" · ")}</strong>
-                {item.description && <div className="hint">{item.description}</div>}
-                {item.techStack.length > 0 && (
-                  <div className="ai-chips" style={{ marginTop: 4 }}>{item.techStack.map((t, j) => <span className="badge" key={j}>{t}</span>)}</div>
-                )}
-                {item.metrics.length > 0 && <ul className="ai-list">{item.metrics.map((m, j) => <li key={j}>{m}</li>)}</ul>}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      {profile.skills.length > 0 && (
-        <>
-          <h4>技能</h4>
-          <ul className="ai-plain">
-            {profile.skills.map((item, i) => (
-              <li key={i}>{item.name} <span className={`badge ${item.level === "精通" ? "green" : item.level === "熟练" ? "amber" : ""}`}>{item.level}</span>
-                {item.evidence && <span className="hint" style={{ marginLeft: 6 }}>{item.evidence}</span>}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      {profile.highlights.length > 0 && (
-        <>
-          <h4>亮点</h4>
-          <ul className="ai-list">{profile.highlights.map((item, i) => <li key={i}>{item}</li>)}</ul>
-        </>
-      )}
-      {profile.riskPoints.length > 0 && (
-        <>
-          <h4>风险点（面试可能被追问）</h4>
-          <ul className="ai-list" style={{ color: "var(--red)" }}>{profile.riskPoints.map((item, i) => <li key={i}>{item}</li>)}</ul>
-        </>
-      )}
-    </div>
-  );
-}
-
 function ResumesContent() {
   const [resumes, setResumes] = useState<ResumeView[] | null>(null);
   const [uploading, setUploading] = useState(false);
   const [analyzingId, setAnalyzingId] = useState("");
   const [expandedId, setExpandedId] = useState("");
+  const [viewerResume, setViewerResume] = useState<ResumeView | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploadError, setUploadError] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -173,6 +102,11 @@ function ResumesContent() {
     return () => window.clearInterval(timer);
   }, [resumes, load]);
 
+  const closeViewer = useCallback(() => {
+    setViewerResume(null);
+    load();
+  }, [load]);
+
   async function upload() {
     if (!selectedFile || uploadInFlight.current) return;
     uploadInFlight.current = true;
@@ -184,11 +118,13 @@ function ResumesContent() {
     try {
       // post 内部对 FormData 跳过 Content-Type，由浏览器带 multipart 边界
       const raw = await post<unknown>("/career/resumes", form);
-      const status = strOf(asRecord(raw).status, "PROCESSING");
-      showToast(status === "PROCESSING" ? "已上传，AI 解析中…" : "上传完成");
+      const created = normalizeResume(raw);
+      showToast(created.status === "PROCESSING" ? "已上传，AI 解析中…" : "上传完成");
       setSelectedFile(null);
       uploadRequestId.current = "";
       load();
+      // 上传后立即打开实时查看：原文出现、阶段推进与 AI 档案生成都会自动刷新
+      if (created.id) setViewerResume(created);
     } catch (e) {
       setUploadError(`上传失败：${errText(e)}。文件已保留，可重新上传。`);
     } finally {
@@ -248,7 +184,7 @@ function ResumesContent() {
     <div className="page">
       <header className="page-heading">
         <h1>简历</h1>
-        <p className="hint">上传简历后，AI 会生成结构化档案。同一文件可以上传为多个版本，解析失败可重试。</p>
+        <p className="hint">上传简历后，AI 会生成结构化档案。点击「查看」可实时查看解析进度、抽取原文与原始文件。</p>
       </header>
 
       <section className={styles.upload} aria-label="上传简历">
@@ -317,8 +253,12 @@ function ResumesContent() {
       {resumes !== null && resumes.length === 0 && <p className="empty" role="status">还没有简历。上传后的版本和解析状态会显示在这里。</p>}
       {(resumes ?? []).map((r) => {
         const expanded = expandedId === r.id;
-        const badge = r.status === "READY" ? "green" : r.status === "FAILED" ? "red" : "amber";
-        const statusText = r.status === "READY" ? "已就绪" : r.status === "FAILED" ? "解析失败" : "解析中";
+        const badge = r.status === "READY" ? (r.profile ? "green" : "amber") : r.status === "FAILED" ? "red" : "amber";
+        const statusText = r.status === "READY"
+          ? (r.profile ? "已就绪" : "原文已就绪")
+          : r.status === "FAILED"
+            ? "解析失败"
+            : r.stage === "ANALYZING" ? "解析中 · 生成档案" : "解析中 · 提取文本";
         return (
           <article className="card" key={r.id} style={{ padding: 16, marginTop: 12 }}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
@@ -332,6 +272,9 @@ function ResumesContent() {
               </div>
               <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                 <span className={`badge ${badge}`}>{statusText}</span>
+                <button className="ghost btn-sm" onClick={() => setViewerResume(r)}>
+                  {r.status === "PROCESSING" ? "实时查看" : "查看"}
+                </button>
                 <button className="ghost btn-sm" onClick={() => download(r)}>下载</button>
                 <button className="btn-sm" onClick={() => reanalyze(r)} disabled={analyzingId === r.id || r.status === "PROCESSING"}>
                   {analyzingId === r.id ? "解析中…" : r.profile ? "重新解析" : "解析档案"}
@@ -343,12 +286,24 @@ function ResumesContent() {
               r.profile
                 ? <ResumeProfileCard profile={r.profile} />
                 : <p className="hint" style={{ marginTop: 8 }}>
-                    {r.status === "PROCESSING" ? "AI 正在解析，稍后自动刷新" : "暂无 AI 档案，可点击「解析档案」重试（失败不扣费或已退款）"}
+                    {r.status === "PROCESSING"
+                      ? "解析中：提取文本 → 生成 AI 档案，可点击「实时查看」查看进度与原文"
+                      : "暂无 AI 档案，可点击「解析档案」重试（失败不扣费或已退款）"}
                   </p>
             )}
           </article>
         );
       })}
+
+      {viewerResume && (
+        <ResumeViewer
+          key={viewerResume.id}
+          resumeId={viewerResume.id}
+          initial={viewerResume}
+          onClose={closeViewer}
+          onSettled={load}
+        />
+      )}
     </div>
   );
 }

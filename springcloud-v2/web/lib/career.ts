@@ -151,7 +151,12 @@ export interface ResumeProfile {
 
 export interface ResumeView {
   id: string; version: number; filename: string; fileType: string;
-  profile: ResumeProfile | null; status: string; error: string; createdAt: number;
+  profile: ResumeProfile | null; status: string;
+  /** 实时解析阶段：EXTRACTING / ANALYZING / READY / AI_FAILED / FAILED */
+  stage: string;
+  /** 抽取原文（仅详情接口返回；列表为空字符串） */
+  rawText: string; rawTextTruncated: boolean;
+  error: string; createdAt: number; updatedAt: number;
 }
 
 export interface ApplicationView {
@@ -290,10 +295,22 @@ export function parseResumeProfile(value: unknown): ResumeProfile | null {
 
 export function normalizeResume(raw: unknown): ResumeView {
   const r = asRecord(raw);
+  const status = strOf(r.status, "PROCESSING");
+  const profile = parseResumeProfile(r.profile);
+  const rawText = strOf(r.rawText);
+  const error = strOf(r.error);
+  const createdAt = epochOf(r.createdAt);
+  // 旧版后端不返回 stage 时按状态与原文推导，保证前端实时阶段展示兼容
+  const stage = strOf(r.stage) || (
+    status === "READY" ? (profile ? "READY" : error ? "AI_FAILED" : "READY")
+      : status === "FAILED" ? "FAILED"
+        : rawText.trim() ? "ANALYZING" : "EXTRACTING"
+  );
   return {
     id: strOf(r.id), version: numOf(r.version, 1), filename: strOf(r.filename, "未命名简历"),
-    fileType: strOf(r.fileType), profile: parseResumeProfile(r.profile), status: strOf(r.status, "PROCESSING"),
-    error: strOf(r.error), createdAt: epochOf(r.createdAt),
+    fileType: strOf(r.fileType), profile, status, stage,
+    rawText, rawTextTruncated: boolOf(r.rawTextTruncated),
+    error, createdAt, updatedAt: epochOf(r.updatedAt) || createdAt,
   };
 }
 

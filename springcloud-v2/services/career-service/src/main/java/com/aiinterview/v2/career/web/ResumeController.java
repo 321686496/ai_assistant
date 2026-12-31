@@ -7,6 +7,7 @@ import com.aiinterview.v2.career.service.ResumeService;
 import com.aiinterview.v2.common.api.ApiPaths;
 import com.aiinterview.v2.common.api.ApiResponse;
 import com.aiinterview.v2.common.security.UserContext;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -60,16 +61,40 @@ public class ResumeController {
         return ApiResponse.ok(Map.of("ok", true));
     }
 
+    /**
+     * 下载/预览简历文件：默认 attachment 下载（保持旧客户端行为）；
+     * inline=true 用于在线实时查看，PDF 以 application/pdf 内联、TXT/MD 以 text/plain 内联。
+     */
     @GetMapping("/{id}/file")
-    public ResponseEntity<byte[]> file(@PathVariable String id) {
-        ResumeView view = resumeService.get(UserContext.requireUserId(), id);
-        byte[] bytes = resumeService.file(UserContext.requireUserId(), id);
+    public ResponseEntity<byte[]> file(@PathVariable String id,
+                                       @RequestParam(value = "inline", required = false, defaultValue = "false") boolean inline) {
+        String userId = UserContext.requireUserId();
+        ResumeView view = resumeService.get(userId, id);
+        byte[] bytes = resumeService.file(userId, id);
         HttpHeaders headers = new HttpHeaders();
-        headers.setContentType("pdf".equals(view.fileType())
-                ? MediaType.APPLICATION_PDF : MediaType.APPLICATION_OCTET_STREAM);
-        headers.setContentDisposition(ContentDisposition.attachment()
+        headers.setContentType(fileMediaType(view.fileType(), inline));
+        headers.setContentDisposition((inline ? ContentDisposition.inline() : ContentDisposition.attachment())
                 .filename(view.filename(), StandardCharsets.UTF_8).build());
+        headers.set("X-Content-Type-Options", "nosniff");
+        headers.setCacheControl(CacheControl.noStore());
         return ResponseEntity.ok().headers(headers).body(bytes);
+    }
+
+    private static MediaType fileMediaType(String fileType, boolean inline) {
+        if ("pdf".equals(fileType)) {
+            return MediaType.APPLICATION_PDF;
+        }
+        if (!inline) {
+            return MediaType.APPLICATION_OCTET_STREAM;
+        }
+        if ("docx".equals(fileType)) {
+            return MediaType.parseMediaType(
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+        }
+        if ("txt".equals(fileType) || "md".equals(fileType) || "markdown".equals(fileType)) {
+            return new MediaType("text", "plain", StandardCharsets.UTF_8);
+        }
+        return MediaType.APPLICATION_OCTET_STREAM;
     }
 
     /** AI 档案重试（规格第 9 节：失败可重试）；重新扣 1 次 resumeParse 配额。 */
