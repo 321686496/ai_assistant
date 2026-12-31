@@ -105,6 +105,30 @@ for i in $(seq 1 36); do
   if curl -fsS --max-time 5 "$health_url" | grep -q '"status":"UP"'; then
     echo "[deploy] 部署成功：$COMMIT_SHA"
     "${COMPOSE[@]}" ps
+    # 路径版前端（/aiinterview）构建期写死 basePath，不在 compose 内，需按同一提交同步重建
+    PATH_WEB_ENABLED="${PATH_WEB_ENABLED:-1}"
+    if [[ "$PATH_WEB_ENABLED" == "1" ]]; then
+      PATH_WEB_CONTAINER="${PATH_WEB_CONTAINER:-${COMPOSE_PROJECT}-web-path}"
+      PATH_WEB_NETWORK="${PATH_WEB_NETWORK:-${COMPOSE_PROJECT}_default}"
+      PATH_WEB_BASE_PATH="${PATH_WEB_BASE_PATH:-/aiinterview}"
+      PATH_WEB_IMAGE="${V2_IMAGE_PREFIX:-ai-interview-v2}/web-path:${COMMIT_SHA}"
+      echo "[deploy] 构建路径版前端镜像（basePath=$PATH_WEB_BASE_PATH）"
+      if docker build -f "$REPO_DIR/springcloud-v2/web/Dockerfile" \
+          --build-arg "NEXT_PUBLIC_BASE_PATH=$PATH_WEB_BASE_PATH" \
+          -t "$PATH_WEB_IMAGE" "$REPO_DIR/springcloud-v2/web"; then
+        # 先构建成功再替换容器，失败时保留旧容器继续服务
+        docker rm -f "$PATH_WEB_CONTAINER" >/dev/null 2>&1 || true
+        docker run -d --name "$PATH_WEB_CONTAINER" --network "$PATH_WEB_NETWORK" \
+          --restart unless-stopped --memory 320m --cpus 1 --pids-limit 128 \
+          --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
+          --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
+          -e NODE_ENV=production -e PORT=3000 -e HOSTNAME=0.0.0.0 \
+          "$PATH_WEB_IMAGE" >/dev/null
+        echo "[deploy] 路径版前端已更新：$PATH_WEB_IMAGE"
+      else
+        echo "[deploy] 警告：路径版前端构建失败，保留现有容器 $PATH_WEB_CONTAINER" >&2
+      fi
+    fi
     # 迁出服务需要把新镜像同步到中间件机，否则对端仍在跑旧镜像
     if [[ "${SYNC_MIGRATED_SERVICES:-1}" == "1" ]]; then
       if bash "$DEPLOY_DIR/infra/sync-services.sh" "$COMMIT_SHA"; then
