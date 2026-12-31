@@ -29,11 +29,19 @@ public final class GatewaySignature {
     }
 
     public String sign(String userId, String role, long timestampSeconds) {
-        return ENCODER.encodeToString(hmac(canonical(userId, role, timestampSeconds)));
+        return sign(userId, role, timestampSeconds, "");
+    }
+
+    public String sign(String userId, String role, long timestampSeconds, String permissions) {
+        return ENCODER.encodeToString(hmac(canonical(userId, role, timestampSeconds, permissions)));
     }
 
     public boolean verify(String userId, String role, long timestampSeconds, String signature) {
-        if (userId == null || role == null || signature == null) {
+        return verify(userId, role, timestampSeconds, "", signature);
+    }
+
+    public boolean verify(String userId, String role, long timestampSeconds, String permissions, String signature) {
+        if (userId == null || role == null || permissions == null || signature == null) {
             return false;
         }
         long drift = Math.abs(Instant.now().getEpochSecond() - timestampSeconds);
@@ -41,7 +49,7 @@ public final class GatewaySignature {
             return false;
         }
         try {
-            return MessageDigest.isEqual(hmac(canonical(userId, role, timestampSeconds)), DECODER.decode(signature));
+            return MessageDigest.isEqual(hmac(canonical(userId, role, timestampSeconds, permissions)), DECODER.decode(signature));
         } catch (IllegalArgumentException e) {
             return false;
         }
@@ -57,7 +65,9 @@ public final class GatewaySignature {
         }
     }
 
-    private static String canonical(String userId, String role, long timestampSeconds) {
-        return userId + "\n" + role + "\n" + timestampSeconds;
+    private static String canonical(String userId, String role, long timestampSeconds, String permissions) {
+        String identity = userId + "\n" + role + "\n" + timestampSeconds;
+        // Preserve the original format for identities without an explicit permission list.
+        return permissions.isEmpty() ? identity : identity + "\n" + permissions;
     }
 }

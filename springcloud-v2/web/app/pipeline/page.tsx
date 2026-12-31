@@ -8,20 +8,17 @@ import {
   APP_STATUS_LABEL, APP_STATUS_TONE, APP_STATUSES, ApplicationStatus,
   ApplicationView, CompanyView, OfferView, PositionView, ResumeView, RoundView,
   normalizeApplications, normalizeCompanies, normalizeOffers, normalizePositions,
-  normalizeResumes, normalizeRounds, nextStatuses, isoTime,
+  normalizeResumes, normalizeRounds, normalizeCompanyName, ensurePersonalCompany, nextStatuses, isoTime,
 } from "@/lib/career";
 import { showToast } from "../components/Toast";
 import { Shell } from "../components/Shell";
 
-const emptyForm = { companyName: "", positionId: "", resumeId: "", expectedSalary: "", notes: "" };
-
-function normalizeCompanyName(value: string): string {
-  return value.trim().toLowerCase();
-}
+const emptyForm = { companyName: "", positionId: "", positionTitle: "", resumeId: "", expectedSalary: "", notes: "" };
 
 function PipelineContent() {
   const [apps, setApps] = useState<ApplicationView[] | null>(null);
   const [companies, setCompanies] = useState<CompanyView[]>([]);
+  const [companyLoad, setCompanyLoad] = useState<"loading" | "ready" | "error">("loading");
   const [positions, setPositions] = useState<PositionView[]>([]);
   const [resumes, setResumes] = useState<ResumeView[]>([]);
   const [detailId, setDetailId] = useState("");
@@ -36,9 +33,10 @@ function PipelineContent() {
     get<unknown>("/career/applications")
       .then((raw) => setApps(normalizeApplications(raw)))
       .catch((e) => showToast(errText(e), true));
+    setCompanyLoad("loading");
     get<unknown>("/career/companies")
-      .then((raw) => setCompanies(normalizeCompanies(raw)))
-      .catch((e) => showToast(errText(e), true));
+      .then((raw) => { setCompanies(normalizeCompanies(raw)); setCompanyLoad("ready"); })
+      .catch(() => setCompanyLoad("error"));
     get<unknown>("/career/positions").then((raw) => setPositions(normalizePositions(raw))).catch(() => {});
     get<unknown>("/career/resumes").then((raw) => setResumes(normalizeResumes(raw))).catch(() => {});
   }, []);
@@ -63,28 +61,38 @@ function PipelineContent() {
   // 个人公司优先于公共公司；未匹配时按新公司处理
   const matchedCompany = companies.find((c) => !c.global && normalizeCompanyName(c.name) === companyKey)
     ?? companies.find((c) => normalizeCompanyName(c.name) === companyKey);
-  const selectedCompanyId = matchedCompany && !matchedCompany.global ? matchedCompany.id : "";
+  const availablePositions = positions.filter((p) => !p.companyId || p.companyId === matchedCompany?.id);
+  const selectedPosition = availablePositions.find((p) => p.id === form.positionId);
 
   async function create() {
+    if (creating) return;
     const name = form.companyName.trim();
-    if (!name || !form.positionId) { showToast("公司名称与职位必填", true); return; }
+    const title = form.positionTitle.trim();
+    if (!name || (!selectedPosition && !title)) { showToast("请填写公司和职位名称", true); return; }
     setCreating(true);
     try {
-      // 公共公司或新输入的公司：自动建档（后端同名幂等），获取个人公司 ID
-      let companyId = matchedCompany && !matchedCompany.global ? matchedCompany.id : "";
-      if (!companyId) {
-        const created = await post<{ id?: string }>("/career/companies", { name });
-        if (!created?.id) throw new Error("公司创建失败，请重试");
-        companyId = created.id;
+      const company = await ensurePersonalCompany(name, matchedCompany);
+      setCompanies((current) => current.some((c) => c.id === company.id) ? current : [company, ...current.filter(
+        (c) => !c.global || normalizeCompanyName(c.name) !== normalizeCompanyName(company.name),
+      )]);
+      let positionId = selectedPosition?.id ?? positions.find(
+        (p) => p.companyId === company.id && p.title.trim() === title && p.status === "OPEN",
+      )?.id;
+      if (!positionId) {
+        const raw = await post<unknown>("/career/positions", { companyId: company.id, title });
+        const [position] = normalizePositions([raw]);
+        if (!position?.id) throw new Error("职位未保存，请重试");
+        setPositions((current) => current.some((p) => p.id === position.id) ? current : [position, ...current]);
+        positionId = position.id;
       }
       await post("/career/applications", {
-        companyId,
-        positionId: form.positionId,
+        companyId: company.id,
+        positionId,
         resumeId: form.resumeId || undefined,
         expectedSalary: form.expectedSalary.trim() || undefined,
         notes: form.notes.trim() || undefined,
       });
-      showToast(matchedCompany ? "申请已创建（意向）" : `已新建公司「${name}」并创建申请`);
+      showToast("申请已创建（意向）");
       setForm(emptyForm);
       load();
     } catch (e) {
@@ -140,38 +148,48 @@ function PipelineContent() {
 
       <section className="card" style={{ padding: 16 }}>
         <div className="section-title" style={{ marginTop: 0 }}>新建申请</div>
-        <div className="career-form-grid">
-          <label>公司 *<input value={form.companyName} list="pipeline-company-options"
+        <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
+        <fieldset disabled={creating} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+        <div className="career-form-grid" style={{ alignItems: "start" }}>
+          <label>公司名称 *<input value={form.companyName} required maxLength={255} autoComplete="off" aria-describedby="pipeline-company-hint"
             onChange={(e) => setForm({ ...form, companyName: e.target.value, positionId: "" })}
-            placeholder="输入公司名称，或从列表选择" /></label>
-          <label>职位 *<select value={form.positionId} onChange={(e) => setForm({ ...form, positionId: e.target.value })}>
-            <option value="">选择职位</option>
-            {positions.filter((p) => !selectedCompanyId || p.companyId === selectedCompanyId || !p.companyId)
-              .map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
-          </select></label>
+            placeholder="如：字节跳动" /></label>
+          {companies.length > 0 && <label>从公司字典选择（可选）
+            <select value={matchedCompany?.id ?? ""} onChange={(e) => {
+              const company = companies.find((c) => c.id === e.target.value);
+              setForm({ ...form, companyName: company?.name ?? "", positionId: "" });
+            }}>
+              <option value="">选择个人或公共公司</option>
+              {companies.map((c) => <option key={c.id} value={c.id}>{c.name}（{c.global ? "公共" : "个人"}）</option>)}
+            </select></label>}
+          <div style={{ display: "grid", gap: 6, minWidth: 0 }}>
+            {!selectedPosition && <label>职位名称 *<input value={form.positionTitle} required maxLength={255}
+              onChange={(e) => setForm({ ...form, positionTitle: e.target.value })} placeholder="如：Java 后端工程师" /></label>}
+            {availablePositions.length > 0 && <label>从现有职位选择
+              <select value={selectedPosition?.id ?? ""} onChange={(e) => setForm({ ...form, positionId: e.target.value })}>
+                <option value="">手动输入职位</option>
+                {availablePositions.map((p) => <option key={p.id} value={p.id}>{p.title}{!p.companyId ? "（未关联公司）" : ""}</option>)}
+              </select></label>}
+          </div>
           <label>简历<select value={form.resumeId} onChange={(e) => setForm({ ...form, resumeId: e.target.value })}>
             <option value="">暂不关联</option>
             {resumes.map((r) => <option key={r.id} value={r.id}>{r.filename}（v{r.version}）</option>)}
           </select></label>
           <label>期望薪资<input value={form.expectedSalary} onChange={(e) => setForm({ ...form, expectedSalary: e.target.value })} placeholder="如 25k-35k" /></label>
         </div>
-        <datalist id="pipeline-company-options">
-          {companies.map((c) => <option key={c.id} value={c.name}>{c.global ? "公共公司" : "我的公司"}</option>)}
-        </datalist>
-        {companyKey && !matchedCompany && (
-          <p className="hint" style={{ marginTop: 6 }}>
-            将自动新建公司「{form.companyName.trim()}」并关联本次申请；如需补充行业/规模等信息，可前往 <Link href="/positions">职位 · 公司字典</Link>。
-          </p>
-        )}
-        {companies.length === 0 && (
-          <p className="hint" style={{ marginTop: 6 }}>
-            公司列表为空，可直接输入公司名称继续创建申请，或先到 <Link href="/positions">职位 · 公司字典</Link> 维护。
-          </p>
-        )}
+        <p id="pipeline-company-hint" className="hint" role="status" style={{ marginTop: 6 }}>
+          {companyLoad === "loading" ? "正在加载公司字典，你可以先手动填写。"
+            : companyLoad === "error" ? "公司字典加载失败，仍可手动填写。"
+            : companies.length === 0 ? "公司字典暂无条目，直接填写公司名称即可。"
+            : "可使用个人或管理员维护的公共公司，也可直接输入新公司。"}
+        </p>
+        {companyLoad === "error" && <button type="button" className="ghost btn-sm" onClick={load}>重试加载公司字典</button>}
         <label className="hint" style={{ display: "grid", gap: 4 }}>备注<input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="内推人、投递渠道等" /></label>
         <div style={{ marginTop: 10 }}>
-          <button onClick={create} disabled={creating}>{creating ? "创建中…" : "创建申请"}</button>
+          <button type="submit">{creating ? "创建中…" : "创建申请"}</button>
         </div>
+        </fieldset>
+        </form>
       </section>
 
       <div className="kanban" role="list" aria-label="申请看板">

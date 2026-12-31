@@ -1,6 +1,7 @@
 package com.aiinterview.v2.payment.controller;
 
 import com.aiinterview.v2.common.api.ApiResponse;
+import com.aiinterview.v2.common.api.DailyPaymentStats;
 import com.aiinterview.v2.payment.dto.AdminPlanCommand;
 import com.aiinterview.v2.payment.dto.AdminPlanView;
 import com.aiinterview.v2.payment.dto.ToggleActiveRequest;
@@ -12,8 +13,10 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
@@ -33,6 +36,11 @@ public class InternalPaymentController {
     @GetMapping("/stats")
     public ApiResponse<Map<String, Object>> stats() {
         return ApiResponse.ok(paymentService.stats());
+    }
+
+    @GetMapping("/stats/daily")
+    public ApiResponse<Map<String, DailyPaymentStats>> daily(@RequestParam Instant start, @RequestParam Instant end) {
+        return ApiResponse.ok(paymentService.dailyPayments(start, end));
     }
 
     @GetMapping("/plans")

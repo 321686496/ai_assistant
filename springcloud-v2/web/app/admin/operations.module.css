@@ -1,0 +1,81 @@
+.stack { display: grid; gap: 22px; max-width: 1440px; }
+.stack h2, .stack h3, .stack p, .stack dl { margin: 0; }
+.stack h2 { font-size: 1.08rem; font-weight: 700; line-height: 1.35; }
+.stack h3 { font-size: .9rem; font-weight: 650; }
+.heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.heading p, .metrics p, .notice, .empty { color: var(--text-dim); font-size: .84rem; line-height: 1.5; }
+.heading p { margin-top: 5px; }
+.stack .control { min-height: 44px; padding: 7px 13px; flex-shrink: 0; font-size: .82rem; }
+
+.welcome { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 26px 24px; border: 1px solid var(--accent-line); border-radius: 14px; background: var(--accent-soft); color: var(--accent-strong); }
+.welcome h2 { font-size: 1.6rem; overflow-wrap: anywhere; }
+.welcome p { margin-top: 6px; font-size: .9rem; }
+.linkButton { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 6px; padding: 8px 13px; min-height: 44px; border: 1px solid var(--accent-line); border-radius: 9px; background: var(--bg-card); color: var(--text); font-size: .85rem; font-weight: 650; transition: background-color 160ms ease, border-color 160ms ease; }
+.linkButton:hover { background: var(--bg-hover); border-color: var(--accent); }
+.linkButton svg, .todoLink svg { width: 17px; height: 17px; flex: 0 0 auto; }
+
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(154px, 100%), 1fr)); gap: 14px; border: 1px solid var(--border); border-radius: 12px; padding: 16px; background: var(--bg-card); }
+.heading + .metrics, .notice + .metrics { margin-top: 12px; }
+.metrics > div { min-width: 0; }
+.metrics dt { color: var(--text-dim); font-size: .83rem; }
+.metrics dd { margin: 3px 0 0; font-size: 1.5rem; font-weight: 700; letter-spacing: -.025em; font-variant-numeric: tabular-nums; line-height: 1.2; overflow-wrap: anywhere; }
+.metrics p { margin-top: 5px; }
+
+.dashboardGrid, .detailGrid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.detailGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.detailGrid > :last-child { grid-column: 1 / -1; }
+.panel { min-width: 0; border: 1px solid var(--border); border-radius: 14px; padding: 18px; background: var(--bg-card); }
+.panel .metrics { background: none; border: 0; border-radius: 0; padding: 12px 0; grid-template-columns: repeat(auto-fit, minmax(min(108px, 100%), 1fr)); }
+.panel .metrics dd { font-size: 1.25rem; }
+.todoList, .sourceList { list-style: none; padding: 0; margin: 12px 0 0; }
+.todoList li, .sourceList li { border-top: 1px solid var(--border); }
+.todoLink, .sourceList li { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.todoLink { min-height: 64px; padding: 10px 6px; color: var(--text); transition: background-color 160ms ease; }
+.todoLink:hover { background: var(--bg-hover); }
+.todoLink strong, .todoLink small { display: block; }
+.todoLink small { margin-top: 3px; font-size: .8rem; color: var(--text-dim); }
+.todoEnd { display: flex; justify-content: flex-end; align-items: center; flex-shrink: 0; gap: 8px; }
+.todoAction { font-size: .78rem; color: var(--text-dim); }
+.todoEnd :global(.badge), .sourceList :global(.badge) { white-space: nowrap; }
+.sourceList li { min-height: 33px; padding: 4px 0; font-size: .85rem; }
+.stack .notice, .stack .empty { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-soft); }
+
+.filters { display: flex; flex-wrap: wrap; gap: 10px 14px; margin-top: 14px; }
+.filters label { display: grid; gap: 4px; font-size: .84rem; color: var(--text-dim); }
+.filters select { width: auto; min-width: 135px; min-height: 42px; color: var(--text); }
+.trend { display: grid; gap: 8px; margin-top: 14px; }
+.trend p strong { font-size: 1.45rem; font-variant-numeric: tabular-nums; }
+.trend p span, .axis, .chartDates { color: var(--text-dim); font-size: .77rem; font-variant-numeric: tabular-nums; }
+.plot { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 10px; }
+.axis { align-self: start; height: 155px; display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; }
+.chart { display: block; width: 100%; height: 155px; border-block: 1px solid var(--border); fill: var(--accent); }
+.chart rect:hover { fill: var(--green); }
+.chartDates { display: flex; justify-content: space-between; gap: 8px; padding-top: 5px; }
+.daily { margin-top: 12px; border-top: 1px solid var(--border); }
+.daily summary { min-height: 44px; padding: 12px 2px; font-size: .85rem; cursor: pointer; }
+.daily summary:hover { text-decoration: underline; }
+.tableScroll { overflow: auto; max-height: 385px; }
+.tableScroll :global(.table) { min-width: 440px; font-variant-numeric: tabular-nums; }
+.tableScroll th { text-align: left; }
+
+.breakdownGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.breakdown { padding-top: 12px; border-top: 1px solid var(--border); }
+.breakdown dl { margin-top: 8px; display: grid; gap: 8px; }
+.breakdown dl > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; font-size: .83rem; }
+.breakdown dt { color: var(--text-dim); overflow-wrap: anywhere; }
+.breakdown dd { margin: 0; font-variant-numeric: tabular-nums; }
+.track { grid-column: 1 / -1; display: block; background: var(--bg-hover); border-radius: 12px; height: 5px; overflow: hidden; }
+.track > span { display: block; width: var(--share); height: 100%; background: var(--accent); }
+
+@media (max-width: 1000px) { .detailGrid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 690px) { .dashboardGrid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 480px) {
+  .welcome { align-items: flex-start; flex-direction: column; padding: 18px; gap: 14px; }
+  .welcome h2 { font-size: 1.4rem; }
+  .panel { padding: 14px; }
+  .todoAction { display: none; }
+  .metrics { gap: 13px 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .panel .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .control, .filters select { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) { .linkButton, .todoLink { transition: none; } }

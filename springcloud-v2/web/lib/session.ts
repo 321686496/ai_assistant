@@ -15,7 +15,8 @@ export interface Session {
   user: User;
 }
 
-const KEY = "auth";
+const basePath = process.env.NEXT_PUBLIC_BASE_PATH;
+const KEY = basePath ? `${basePath}:auth` : "auth";
 
 export function readSession(): Session | null {
   if (typeof window === "undefined") return null;

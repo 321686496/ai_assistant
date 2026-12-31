@@ -18,6 +18,8 @@ public interface QuestionRepository extends JpaRepository<Question, String>, Jpa
 
     long countByStatus(QuestionStatus status);
 
+    boolean existsByCategoryIdAndTitleIgnoreCase(String categoryId, String title);
+
     @Query("select q.type, count(q) from Question q group by q.type")
     List<Object[]> countByType();
 

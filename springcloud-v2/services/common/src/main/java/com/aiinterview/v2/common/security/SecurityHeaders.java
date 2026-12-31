@@ -9,6 +9,8 @@ public final class SecurityHeaders {
     public static final String USER_ID = "X-User-Id";
     /** 网关验签后写入的用户角色。 */
     public static final String USER_ROLE = "X-User-Role";
+    /** 网关实时查询并签名传递的后台权限代码，逗号分隔。 */
+    public static final String USER_PERMISSIONS = "X-User-Permissions";
     /** 签名时间戳，单位秒，用于限制重放窗口。 */
     public static final String USER_TIMESTAMP = "X-User-Timestamp";
     /** 网关对 userId、role、timestamp 的 HMAC 签名。 */

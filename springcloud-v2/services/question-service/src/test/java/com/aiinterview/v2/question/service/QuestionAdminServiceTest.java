@@ -26,13 +26,31 @@ class QuestionAdminServiceTest {
 
     private QuestionRepository questionRepository;
     private QuestionAdminService service;
+    private QuestionCategories categories;
+
+    @Test
+    void 批量采纳只保存分类内不重名的草稿() {
+        when(categories.lock("java")).thenReturn(new QuestionCategories.Node("java", "backend", "Java 开发"));
+        when(questionRepository.existsByCategoryIdAndTitleIgnoreCase("java", "已有题目")).thenReturn(true);
+        var existing = new QuestionCommand("已有题目", "题干", "CONCEPT", null, "HARD", List.of(), "参考答案", "PUBLISHED");
+        var fresh = new QuestionCommand(" 新题目 ", "题干", "CONCEPT", null, "HARD", List.of(), "参考答案", "PUBLISHED");
+        assertThat(service.importDrafts("operator", "java", List.of(existing, fresh)))
+                .isEqualTo(new QuestionAdminService.BatchResult(1, 1));
+        ArgumentCaptor<Question> captor = ArgumentCaptor.forClass(Question.class);
+        verify(questionRepository).save(captor.capture());
+        assertThat(captor.getValue().getTitle()).isEqualTo("新题目");
+        assertThat(captor.getValue().getCategoryId()).isEqualTo("java");
+        assertThat(captor.getValue().getStatus()).isEqualTo(QuestionStatus.DRAFT);
+        assertThat(captor.getValue().getSource().name()).isEqualTo("AI_ADOPTED");
+    }
 
     @BeforeEach
     void setUp() {
         questionRepository = mock(QuestionRepository.class);
         // JpaRepository.save 在 mock 中默认返回 null，回填入参以模拟持久化后的实体
         when(questionRepository.save(any(Question.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        service = new QuestionAdminService(questionRepository);
+        categories = mock(QuestionCategories.class);
+        service = new QuestionAdminService(questionRepository, categories);
     }
 
     @Test

@@ -13,9 +13,14 @@ public record QuestionCommand(
         @NotBlank(message = "标题不能为空") @Size(max = 200, message = "标题不能超过 200 字") String title,
         @Size(max = 20000, message = "题目内容过长") String content,
         String type,
-        String category,
+        @Size(max = 64) String category,
         String difficulty,
-        List<String> tags,
-        String referenceAnswer,
-        String status) {
+        List<@Size(max = 100) String> tags,
+        @Size(max = 20000) String referenceAnswer,
+        String status,
+        @Size(max = 36) String categoryId) {
+    public QuestionCommand(String title, String content, String type, String category, String difficulty,
+                           List<String> tags, String referenceAnswer, String status) {
+        this(title, content, type, category, difficulty, tags, referenceAnswer, status, null);
+    }
 }

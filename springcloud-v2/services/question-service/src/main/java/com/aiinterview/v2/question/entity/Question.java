@@ -41,6 +41,23 @@ public class Question {
     @Column(nullable = false, length = 64)
     private String category = "";
 
+    @Column(name = "category_id", length = 36)
+    private String categoryId;
+
+    public String getCategoryId() {
+        return categoryId;
+    }
+
+    public void assignCategory(String categoryId, String categoryName) {
+        this.categoryId = categoryId;
+        this.category = categoryName;
+        this.updatedAt = Instant.now();
+    }
+
+    public void markAiAdopted() {
+        this.source = QuestionSource.AI_ADOPTED;
+    }
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16)
     private Difficulty difficulty = Difficulty.MEDIUM;

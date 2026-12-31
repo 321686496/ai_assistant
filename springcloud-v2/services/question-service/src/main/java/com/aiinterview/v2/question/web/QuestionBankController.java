@@ -45,52 +45,52 @@ public class QuestionBankController {
                                               @RequestParam(required = false) String keyword,
                                               @RequestParam(defaultValue = "0") int page,
                                               @RequestParam(defaultValue = "20") int size) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.QUESTIONS_READ);
         return ApiResponse.ok(questionAdminService.list(parseStatus(status), parseType(type),
                 category, keyword, page, size));
     }
 
     @GetMapping("/stats")
     public ApiResponse<QuestionStatsView> stats() {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.QUESTIONS_READ);
         return ApiResponse.ok(questionAdminService.stats());
     }
 
     @PostMapping
     public ApiResponse<QuestionView> create(@Valid @RequestBody QuestionCommand command) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.QUESTIONS_WRITE);
         return ApiResponse.ok(questionAdminService.create(UserContext.requireUserId(), command));
     }
 
     @GetMapping("/{id}")
     public ApiResponse<QuestionView> get(@PathVariable String id) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.QUESTIONS_READ);
         return ApiResponse.ok(questionAdminService.get(id));
     }
 
     @PatchMapping("/{id}")
     public ApiResponse<QuestionView> update(@PathVariable String id,
                                             @Valid @RequestBody QuestionCommand command) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.QUESTIONS_WRITE);
         return ApiResponse.ok(questionAdminService.update(id, command));
     }
 
     @DeleteMapping("/{id}")
     public ApiResponse<Map<String, Object>> delete(@PathVariable String id) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.QUESTIONS_WRITE);
         questionAdminService.delete(id);
         return ApiResponse.ok(Map.of("ok", true));
     }
 
     @PostMapping("/{id}/publish")
     public ApiResponse<QuestionView> publish(@PathVariable String id) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.QUESTIONS_WRITE);
         return ApiResponse.ok(questionAdminService.publish(id));
     }
 
     @PostMapping("/{id}/disable")
     public ApiResponse<QuestionView> disable(@PathVariable String id) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.QUESTIONS_WRITE);
         return ApiResponse.ok(questionAdminService.disable(id));
     }
 

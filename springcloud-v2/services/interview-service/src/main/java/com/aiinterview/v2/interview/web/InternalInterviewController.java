@@ -19,8 +19,11 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -53,6 +56,13 @@ public class InternalInterviewController {
                 "finishedInterviews", finished,
                 "activeInterviews", active,
                 "totalMinutes", minutes));
+    }
+
+    @GetMapping("/interviews/stats/daily")
+    public ApiResponse<Map<String, Long>> daily(@RequestParam Instant start, @RequestParam Instant end) {
+        Map<String, Long> result = new LinkedHashMap<>();
+        interviewRepository.dailyStarts(start, end).forEach(row -> result.put((String) row[0], ((Number) row[1]).longValue()));
+        return ApiResponse.ok(result);
     }
 
     @GetMapping("/interviews/by-application/{applicationId}")

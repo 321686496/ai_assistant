@@ -31,6 +31,12 @@ spring:
         server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
         username: ${NACOS_USERNAME:nacos}
         password: ${NACOS_PASSWORD:nacos}
+    openfeign:
+      client:
+        config:
+          question-service:
+            connect-timeout: 3000
+            read-timeout: 190000
 
 management:
   endpoints:

@@ -1,16 +1,13 @@
 package com.aiinterview.v2.question.service;
 
-import com.aiinterview.v2.common.api.ApiError;
-import com.aiinterview.v2.common.api.ApiResponse;
 import com.aiinterview.v2.common.error.BusinessException;
-import com.aiinterview.v2.common.feign.client.AiQuestionsClient;
-import com.aiinterview.v2.common.feign.client.AiQuestionsClient.FeedbackCommand;
 import com.aiinterview.v2.question.dto.AnswerResultView;
 import com.aiinterview.v2.question.dto.AnswerSubmitCommand;
 import com.aiinterview.v2.question.dto.PracticeRecordView;
 import com.aiinterview.v2.question.dto.PracticeSessionCreateCommand;
 import com.aiinterview.v2.question.dto.PracticeSessionView;
 import com.aiinterview.v2.question.dto.SelfRatingCommand;
+import com.aiinterview.v2.question.entity.GradingMode;
 import com.aiinterview.v2.question.entity.PracticeRecord;
 import com.aiinterview.v2.question.entity.PracticeSession;
 import com.aiinterview.v2.question.entity.PracticeSessionStatus;
@@ -21,7 +18,6 @@ import com.aiinterview.v2.question.entity.SelfRating;
 import com.aiinterview.v2.question.repository.PracticeRecordRepository;
 import com.aiinterview.v2.question.repository.PracticeSessionRepository;
 import com.aiinterview.v2.question.repository.QuestionRepository;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.data.domain.Page;
@@ -31,17 +27,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
-/**
- * 刷题会话闭环：创建（预创建全部 record）→ 列表/详情 → 逐题作答（AI 批改）→ 自评 → 结束。
- * 约束：AI 批改失败不阻塞作答落库（feedbackGenerated=false，永不抛 5xx）；
- * 作答按 recordId 提交且只允许一次；会话/记录归属校验失败一律 404。
- */
 @Service
 public class PracticeSessionService {
-
     private static final int DEFAULT_PAGE_SIZE = 10;
     private static final int MAX_PAGE_SIZE = 50;
 
@@ -49,23 +42,16 @@ public class PracticeSessionService {
     private final PracticeRecordRepository recordRepository;
     private final QuestionRepository questionRepository;
     private final RecommendService recommendService;
-    private final QuestionAiGateway aiGateway;
-    private final AiQuestionsClient aiQuestionsClient;
     private final ObjectMapper mapper;
 
     public PracticeSessionService(PracticeSessionRepository sessionRepository,
                                   PracticeRecordRepository recordRepository,
                                   QuestionRepository questionRepository,
-                                  RecommendService recommendService,
-                                  QuestionAiGateway aiGateway,
-                                  AiQuestionsClient aiQuestionsClient,
-                                  ObjectMapper mapper) {
+                                  RecommendService recommendService, ObjectMapper mapper) {
         this.sessionRepository = sessionRepository;
         this.recordRepository = recordRepository;
         this.questionRepository = questionRepository;
         this.recommendService = recommendService;
-        this.aiGateway = aiGateway;
-        this.aiQuestionsClient = aiQuestionsClient;
         this.mapper = mapper;
     }
 
@@ -92,25 +78,21 @@ public class PracticeSessionService {
             }
         }
         ObjectNode context = mapper.createObjectNode();
-        if (command.positionId() != null && !command.positionId().isBlank()) {
-            context.put("positionId", command.positionId());
-        }
-        if (command.resumeId() != null && !command.resumeId().isBlank()) {
-            context.put("resumeId", command.resumeId());
-        }
+        if (command.positionId() != null && !command.positionId().isBlank()) context.put("positionId", command.positionId());
+        if (command.resumeId() != null && !command.resumeId().isBlank()) context.put("resumeId", command.resumeId());
         PracticeSession session = PracticeSession.create(UUID.randomUUID().toString(), userId, source,
-                context.size() == 0 ? null : context.toString(),
-                questions.stream().map(Question::getId).toList());
+                context.isEmpty() ? null : context.toString(), questions.stream().map(Question::getId).toList(),
+                command.gradingMode());
         sessionRepository.save(session);
 
-        // 会话创建即预创建全部作答记录：作答按 recordId 提交，天然防重复且会话可恢复
         List<PracticeRecord> records = new ArrayList<>();
         List<PracticeRecordView> views = new ArrayList<>();
         for (Question question : questions) {
-            PracticeRecord record = PracticeRecord.forBankQuestion(UUID.randomUUID().toString(),
-                    session.getId(), question.getId());
+            PracticeRecord record = PracticeRecord.forBankQuestion(UUID.randomUUID().toString(), session.getId(), question.getId());
+            record.setQuestionOrder(records.size());
+            record.snapshotQuestion(questionToJson(question).toString());
             records.add(record);
-            views.add(PracticeRecordView.of(record, question, mapper));
+            views.add(view(session, record));
         }
         recordRepository.saveAll(records);
         return PracticeSessionView.of(session, views, mapper);
@@ -120,123 +102,129 @@ public class PracticeSessionService {
     public List<PracticeSessionView> list(String userId, String status, int page, int size) {
         int safeSize = Math.min(Math.max(size <= 0 ? DEFAULT_PAGE_SIZE : size, 1), MAX_PAGE_SIZE);
         PageRequest pageRequest = PageRequest.of(Math.max(page, 0), safeSize,
-                Sort.by(Sort.Direction.DESC, "createdAt"));
+                Sort.by(Sort.Direction.DESC, "createdAt", "id"));
         PracticeSessionStatus filter = parseStatus(status);
         Page<PracticeSession> result = filter == null
                 ? sessionRepository.findByUserId(userId, pageRequest)
                 : sessionRepository.findByUserIdAndStatus(userId, filter, pageRequest);
-        return result.getContent().stream()
-                .map(session -> PracticeSessionView.of(session, mapper))
-                .toList();
+        return result.getContent().stream().map(session -> PracticeSessionView.of(session, mapper)).toList();
     }
 
     @Transactional(readOnly = true)
     public PracticeSessionView detail(String userId, String sessionId) {
-        PracticeSession session = requireSession(userId, sessionId);
-        List<PracticeRecordView> records = recordRepository.findBySessionIdOrderByAnsweredAtAsc(sessionId).stream()
-                .map(record -> PracticeRecordView.of(record,
-                        record.getQuestionId() == null ? null
-                                : questionRepository.findById(record.getQuestionId()).orElse(null),
-                        mapper))
-                .toList();
-        return PracticeSessionView.of(session, records, mapper);
+        var session = sessionRepository.findByIdAndUserId(sessionId, userId)
+                .orElseThrow(() -> BusinessException.notFound("SESSION_NOT_FOUND", "刷题会话不存在"));
+        return withRecords(session, loadRecords(session));
     }
 
     @Transactional
     public AnswerResultView answer(String userId, String sessionId, AnswerSubmitCommand command) {
-        PracticeSession session = requireSession(userId, sessionId);
+        PracticeSession session = lockSession(userId, sessionId);
         if (!session.isOngoing()) {
             throw BusinessException.conflict("SESSION_FINISHED", "刷题会话已结束，不能再作答");
         }
-        PracticeRecord record = recordRepository.findByIdAndSessionId(command.recordId(), sessionId)
-                .orElseThrow(() -> BusinessException.notFound("RECORD_NOT_FOUND", "作答记录不存在"));
+        PracticeRecord record = requireRecord(sessionId, command.recordId());
+        if (record.isAnswered() && record.getUserAnswer().equals(command.userAnswer())) {
+            var saved = view(session, record);
+            return new AnswerResultView(saved, saved.aiFeedback() != null, null);
+        }
         if (record.isAnswered()) {
-            throw BusinessException.conflict("RECORD_ANSWERED", "该题已作答，可在原记录上进行自评");
+            throw BusinessException.conflict("RECORD_ANSWERED", "该题已作答，不能修改原答案");
         }
-        String questionType = null;
-        String referenceAnswer = null;
-        JsonNode questionJson = null;
-        Question bankQuestion = null;
-        if (record.getQuestionId() != null) {
-            bankQuestion = questionRepository.findById(record.getQuestionId())
-                    .orElseThrow(() -> BusinessException.notFound("QUESTION_NOT_FOUND", "题目不存在或已删除"));
-            questionType = bankQuestion.getType().name();
-            referenceAnswer = bankQuestion.getReferenceAnswer();
-            questionJson = questionToJson(bankQuestion);
-        } else if (record.getGeneratedQuestionJson() != null) {
-            questionJson = readTree(record.getGeneratedQuestionJson());
-            if (questionJson != null) {
-                questionType = textOrNull(questionJson, "type");
-                referenceAnswer = textOrNull(questionJson, "referenceAnswer");
-            }
-        } else {
-            throw BusinessException.badRequest("RECORD_NO_QUESTION", "该记录未关联任何题目");
-        }
-        // AI 批改：不扣配额（quotaKey=null），requestId 幂等；失败不阻塞作答落库
-        final JsonNode feedbackQuestionJson = questionJson;
-        final String feedbackQuestionType = questionType;
-        final String feedbackReferenceAnswer = referenceAnswer;
-        String rid = QuestionAiGateway.normalizeRequestId(command.requestId());
-        QuestionAiGateway.AiCallResult result = aiGateway.call(userId, null, "feedback", rid, "作答批改",
-                () -> unwrapAi(aiQuestionsClient.feedback(new FeedbackCommand(userId, record.getId(),
-                        feedbackQuestionJson, feedbackQuestionType, command.userAnswer(), feedbackReferenceAnswer))));
+        ensureQuestionSnapshot(record);
         record.answer(command.userAnswer());
-        if (result.generated() && result.payload() != null) {
-            record.attachFeedback(result.payload().path("feedback").toString());
-        }
+        if (session.getGradingMode() == GradingMode.AFTER_FINISH) record.deferGrading();
+        else record.queueGrading();
         recordRepository.save(record);
-        PracticeRecordView view = PracticeRecordView.of(record, bankQuestion, mapper);
-        return new AnswerResultView(view, result.generated(), result.error());
+        return new AnswerResultView(view(session, record), false, null);
     }
 
     @Transactional
-    public PracticeRecordView applySelfRating(String userId, String sessionId, String recordId,
-                                              SelfRatingCommand command) {
-        requireSession(userId, sessionId);
-        // 自评值合法性先于记录归属校验：非法值属请求参数错误（400），与计划测试用例一致
+    public PracticeRecordView retryGrading(String userId, String sessionId, String recordId) {
+        PracticeSession session = lockSession(userId, sessionId);
+        PracticeRecord record = requireRecord(sessionId, recordId);
+        if (!record.isAnswered()) throw BusinessException.conflict("RECORD_UNANSWERED", "该题尚未作答");
+        if (session.isOngoing() && session.getGradingMode() == GradingMode.AFTER_FINISH) {
+            throw BusinessException.conflict("GRADING_DEFERRED", "本轮将在交卷后统一阅卷");
+        }
+        PracticeRecordView existing = view(session, record);
+        if ("FAILED".equals(existing.gradingStatus()) || "NOT_GRADED".equals(existing.gradingStatus())) {
+            ensureQuestionSnapshot(record);
+            record.queueGrading();
+            recordRepository.save(record);
+            return view(session, record);
+        }
+        return existing;
+    }
+
+    @Transactional
+    public PracticeRecordView applySelfRating(String userId, String sessionId, String recordId, SelfRatingCommand command) {
+        PracticeSession session = lockSession(userId, sessionId);
         SelfRating rating = SelfRating.parse(command.selfRating());
         if (rating == null) {
             throw BusinessException.badRequest("INVALID_SELF_RATING", "自评必须为 MASTERED / FUZZY / FAILED 之一");
         }
-        PracticeRecord record = recordRepository.findByIdAndSessionId(recordId, sessionId)
+        PracticeRecord record = recordRepository.lockRecord(recordId, sessionId)
                 .orElseThrow(() -> BusinessException.notFound("RECORD_NOT_FOUND", "作答记录不存在"));
         record.applySelfRating(rating);
-        recordRepository.save(record);
-        return PracticeRecordView.of(record,
-                record.getQuestionId() == null ? null
-                        : questionRepository.findById(record.getQuestionId()).orElse(null),
-                mapper);
+        return view(session, record);
     }
 
     @Transactional
     public PracticeSessionView finish(String userId, String sessionId) {
-        PracticeSession session = requireSession(userId, sessionId);
-        session.finish(); // 幂等：已 FINISHED 不再变更 finishedAt
-        sessionRepository.save(session);
-        List<PracticeRecordView> records = recordRepository.findBySessionIdOrderByAnsweredAtAsc(sessionId).stream()
-                .map(record -> PracticeRecordView.of(record,
-                        record.getQuestionId() == null ? null
-                                : questionRepository.findById(record.getQuestionId()).orElse(null),
-                        mapper))
-                .toList();
-        return PracticeSessionView.of(session, records, mapper);
+        PracticeSession session = lockSession(userId, sessionId);
+        List<PracticeRecord> records = loadRecords(session);
+        if (session.isOngoing()) {
+            session.finish();
+            records.stream().filter(record -> "DEFERRED".equals(record.getGradingStatus()))
+                    .forEach(PracticeRecord::queueGrading);
+        }
+        return withRecords(session, records);
     }
 
-    private PracticeSession requireSession(String userId, String sessionId) {
-        return sessionRepository.findByIdAndUserId(sessionId, userId)
+    private PracticeRecord requireRecord(String sessionId, String recordId) {
+        return recordRepository.findByIdAndSessionId(recordId, sessionId)
+                .orElseThrow(() -> BusinessException.notFound("RECORD_NOT_FOUND", "作答记录不存在"));
+    }
+
+    private PracticeSession lockSession(String userId, String sessionId) {
+        return sessionRepository.lockOwnedSession(sessionId, userId)
                 .orElseThrow(() -> BusinessException.notFound("SESSION_NOT_FOUND", "刷题会话不存在"));
     }
 
-    private JsonNode unwrapAi(ApiResponse<JsonNode> response) {
-        if (response == null || !response.success()) {
-            ApiError error = response == null ? null : response.error();
-            throw BusinessException.badRequest(error == null ? "AI_UNAVAILABLE" : error.code(),
-                    error == null ? "AI 服务返回失败" : error.message());
-        }
-        return response.data();
+    private List<PracticeRecord> loadRecords(PracticeSession session) {
+        var bankOrder = new HashMap<String, Integer>();
+        for (String questionId : session.questionIdList()) bankOrder.putIfAbsent(questionId, bankOrder.size());
+        return recordRepository.findBySessionIdOrderByAnsweredAtAsc(session.getId()).stream()
+                .sorted(Comparator.comparingInt((PracticeRecord record) -> record.getQuestionOrder() != null
+                                ? record.getQuestionOrder() : bankOrder.getOrDefault(record.getQuestionId(), Integer.MAX_VALUE))
+                        .thenComparing(PracticeRecord::getAnsweredAt, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(PracticeRecord::getId))
+                .toList();
     }
 
-    private JsonNode questionToJson(Question question) {
+    private PracticeSessionView withRecords(PracticeSession session, List<PracticeRecord> records) {
+        return PracticeSessionView.of(session, records.stream().map(record -> view(session, record)).toList(), mapper);
+    }
+
+    private PracticeRecordView view(PracticeSession session, PracticeRecord record) {
+        return PracticeRecordView.of(record, lookupLegacyQuestion(record), mapper,
+                !session.isOngoing() || (session.getGradingMode() == GradingMode.IMMEDIATE && record.isAnswered()));
+    }
+
+    private Question lookupLegacyQuestion(PracticeRecord record) {
+        if (record.getGeneratedQuestionJson() != null || record.getQuestionSnapshotJson() != null || record.getQuestionId() == null) return null;
+        return questionRepository.findById(record.getQuestionId()).orElse(null);
+    }
+
+    private void ensureQuestionSnapshot(PracticeRecord record) {
+        if (record.getGeneratedQuestionJson() != null || record.getQuestionSnapshotJson() != null) return;
+        Question question = lookupLegacyQuestion(record);
+        if (question == null) throw BusinessException.notFound("QUESTION_NOT_FOUND", "题目已删除，无法阅卷");
+        record.snapshotQuestion(questionToJson(question).toString());
+    }
+
+    private ObjectNode questionToJson(Question question) {
         ObjectNode node = mapper.createObjectNode();
         node.put("questionId", question.getId());
         node.put("title", question.getTitle());
@@ -248,25 +236,10 @@ public class PracticeSessionService {
         return node;
     }
 
-    private JsonNode readTree(String json) {
-        try {
-            return mapper.readTree(json);
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    private String textOrNull(JsonNode node, String field) {
-        JsonNode value = node.path(field);
-        return value.isTextual() && !value.asText().isBlank() ? value.asText() : null;
-    }
-
     private PracticeSessionStatus parseStatus(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
+        if (value == null || value.isBlank()) return null;
         try {
-            return PracticeSessionStatus.valueOf(value.trim().toUpperCase());
+            return PracticeSessionStatus.valueOf(value.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
             throw BusinessException.badRequest("INVALID_STATUS", "非法的会话状态：" + value);
         }

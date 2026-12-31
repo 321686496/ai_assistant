@@ -1,7 +1,7 @@
 package com.aiinterview.v2.question.service;
 
 import com.aiinterview.v2.common.error.BusinessException;
-import com.aiinterview.v2.common.feign.client.AiQuestionsClient;
+import com.aiinterview.v2.question.entity.GradingMode;
 import com.aiinterview.v2.question.dto.AnswerResultView;
 import com.aiinterview.v2.question.dto.AnswerSubmitCommand;
 import com.aiinterview.v2.question.dto.PracticeRecordView;
@@ -47,8 +47,6 @@ class PracticeSessionServiceTest {
     private PracticeRecordRepository recordRepository;
     private QuestionRepository questionRepository;
     private RecommendService recommendService;
-    private QuestionAiGateway aiGateway;
-    private AiQuestionsClient aiQuestionsClient;
     private PracticeSessionService service;
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -58,10 +56,8 @@ class PracticeSessionServiceTest {
         recordRepository = mock(PracticeRecordRepository.class);
         questionRepository = mock(QuestionRepository.class);
         recommendService = mock(RecommendService.class);
-        aiGateway = mock(QuestionAiGateway.class);
-        aiQuestionsClient = mock(AiQuestionsClient.class);
         service = new PracticeSessionService(sessionRepository, recordRepository, questionRepository,
-                recommendService, aiGateway, aiQuestionsClient, mapper);
+                recommendService, mapper);
     }
 
     private Question bankQuestion(String id) {
@@ -109,45 +105,57 @@ class PracticeSessionServiceTest {
     }
 
     @Test
-    void 作答题库题触发批改且作答后下发参考答案() throws Exception {
+    void 立即阅卷先保存答案再进入队列() {
         PracticeSession session = PracticeSession.create("s-1", USER_ID, PracticeSource.BANK_RECOMMEND,
                 null, List.of("q-1"));
         PracticeRecord record = PracticeRecord.forBankQuestion("r-1", "s-1", "q-1");
-        when(sessionRepository.findByIdAndUserId("s-1", USER_ID)).thenReturn(Optional.of(session));
+        when(sessionRepository.lockOwnedSession("s-1", USER_ID)).thenReturn(Optional.of(session));
         when(recordRepository.findByIdAndSessionId("r-1", "s-1")).thenReturn(Optional.of(record));
         when(questionRepository.findById("q-1")).thenReturn(Optional.of(bankQuestion("q-1")));
-        when(aiGateway.call(eq(USER_ID), eq(null), eq("feedback"), any(), any(), any()))
-                .thenReturn(new QuestionAiGateway.AiCallResult(true,
-                        mapper.readTree("{\"generated\":true,\"feedback\":{\"score\":80}}"), null));
 
-        AnswerResultView result = service.answer(USER_ID, "s-1",
-                new AnswerSubmitCommand("r-1", "我的作答", "rid-1"));
-
-        assertThat(result.feedbackGenerated()).isTrue();
+        AnswerResultView result = service.answer(USER_ID, "s-1", new AnswerSubmitCommand("r-1", "我的作答", "rid-1"));
+        assertThat(result.feedbackGenerated()).isFalse();
         assertThat(result.error()).isNull();
-        assertThat(result.record().answered()).isTrue();
+        assertThat(result.record().userAnswer()).isEqualTo("我的作答");
+        assertThat(result.record().gradingStatus()).isEqualTo("QUEUED");
         assertThat(result.record().referenceAnswer()).isEqualTo("参考答案 q-1");
-        assertThat(result.record().aiFeedback().path("score").asInt()).isEqualTo(80);
+        assertThat(result.record().aiFeedback()).isNull();
+        verify(recordRepository).save(record);
+
+        assertThat(service.answer(USER_ID, "s-1", new AnswerSubmitCommand("r-1", "我的作答", "rid-2")))
+                .isEqualTo(result);
+        verify(recordRepository).save(record);
     }
 
     @Test
-    void 批改失败时作答照常落库且不抛5xx() {
-        PracticeSession session = PracticeSession.create("s-1", USER_ID, PracticeSource.BANK_RECOMMEND,
-                null, List.of("q-1"));
+    void 统一阅卷交卷才启动且保留每题答案与顺序() {
+        PracticeSession session = PracticeSession.create("s-1", USER_ID, PracticeSource.AI_GENERATED,
+                null, List.of(), GradingMode.AFTER_FINISH);
+        PracticeRecord first = PracticeRecord.forGeneratedQuestion("r-1", "s-1", "{\"title\":\"第一题\",\"referenceAnswer\":\"正确答案\"}");
+        PracticeRecord second = PracticeRecord.forGeneratedQuestion("r-2", "s-1", "{\"title\":\"第二题\"}");
+        first.setQuestionOrder(0);
+        second.setQuestionOrder(1);
+        when(sessionRepository.lockOwnedSession("s-1", USER_ID)).thenReturn(Optional.of(session));
         when(sessionRepository.findByIdAndUserId("s-1", USER_ID)).thenReturn(Optional.of(session));
-        when(recordRepository.findByIdAndSessionId("r-1", "s-1"))
-                .thenReturn(Optional.of(PracticeRecord.forBankQuestion("r-1", "s-1", "q-1")));
-        when(questionRepository.findById("q-1")).thenReturn(Optional.of(bankQuestion("q-1")));
-        when(aiGateway.call(eq(USER_ID), eq(null), eq("feedback"), any(), any(), any()))
-                .thenReturn(new QuestionAiGateway.AiCallResult(false, null, "AI 服务暂不可用，可稍后重试"));
+        when(recordRepository.findByIdAndSessionId("r-1", "s-1")).thenReturn(Optional.of(first));
+        when(recordRepository.findBySessionIdOrderByAnsweredAtAsc("s-1")).thenReturn(List.of(second, first));
 
-        AnswerResultView result = service.answer(USER_ID, "s-1",
-                new AnswerSubmitCommand("r-1", "我的作答", null));
+        var saved = service.answer(USER_ID, "s-1", new AnswerSubmitCommand("r-1", "我的作答", null)).record();
+        assertThat(saved.gradingStatus()).isEqualTo("DEFERRED");
+        assertThat(saved.referenceAnswer()).isNull();
+        assertThat(saved.generatedQuestion().has("referenceAnswer")).isFalse();
+        assertThatThrownBy(() -> service.retryGrading(USER_ID, "s-1", "r-1"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo("GRADING_DEFERRED"));
 
-        assertThat(result.feedbackGenerated()).isFalse();
-        assertThat(result.error()).isNotBlank();
-        assertThat(result.record().answered()).isTrue();
-        assertThat(result.record().aiFeedback()).isNull();
+        var result = service.finish(USER_ID, "s-1");
+        assertThat(result.gradingMode()).isEqualTo("AFTER_FINISH");
+        assertThat(result.records()).extracting(PracticeRecordView::gradingStatus).containsExactly("QUEUED", "UNANSWERED");
+        assertThat(result.records().getFirst().referenceAnswer()).isEqualTo("正确答案");
+        first.attachFeedback("{\"score\":88}");
+        var history = service.detail(USER_ID, "s-1");
+        assertThat(history.records().getFirst().userAnswer()).isEqualTo("我的作答");
+        assertThat(history.records().getFirst().aiFeedback().path("score").asInt()).isEqualTo(88);
+        assertThat(service.finish(USER_ID, "s-1").finishedAt()).isEqualTo(result.finishedAt());
     }
 
     @Test
@@ -156,14 +164,14 @@ class PracticeSessionServiceTest {
                 null, List.of("q-1"));
         PracticeRecord answered = PracticeRecord.forBankQuestion("r-1", "s-1", "q-1");
         answered.answer("已答过");
-        when(sessionRepository.findByIdAndUserId("s-1", USER_ID)).thenReturn(Optional.of(session));
+        when(sessionRepository.lockOwnedSession("s-1", USER_ID)).thenReturn(Optional.of(session));
         when(recordRepository.findByIdAndSessionId("r-1", "s-1")).thenReturn(Optional.of(answered));
         assertThatThrownBy(() -> service.answer(USER_ID, "s-1", new AnswerSubmitCommand("r-1", "再次作答", null)))
                 .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getStatus()).isEqualTo(409));
 
         PracticeSession finished = PracticeSession.create("s-2", USER_ID, PracticeSource.MANUAL, null, List.of());
         finished.finish();
-        when(sessionRepository.findByIdAndUserId("s-2", USER_ID)).thenReturn(Optional.of(finished));
+        when(sessionRepository.lockOwnedSession("s-2", USER_ID)).thenReturn(Optional.of(finished));
         assertThatThrownBy(() -> service.answer(USER_ID, "s-2", new AnswerSubmitCommand("r-9", "作答", null)))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getCode()).isEqualTo("SESSION_FINISHED"));
@@ -177,7 +185,7 @@ class PracticeSessionServiceTest {
                         e -> assertThat(e.getCode()).isEqualTo("SESSION_NOT_FOUND"));
 
         PracticeSession session = PracticeSession.create("s-1", USER_ID, PracticeSource.BANK_RECOMMEND, null, List.of());
-        when(sessionRepository.findByIdAndUserId("s-1", USER_ID)).thenReturn(Optional.of(session));
+        when(sessionRepository.lockOwnedSession("s-1", USER_ID)).thenReturn(Optional.of(session));
         when(recordRepository.findByIdAndSessionId("r-other", "s-1")).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.applySelfRating(USER_ID, "s-1", "r-other", new SelfRatingCommand("MASTERED")))
                 .isInstanceOfSatisfying(BusinessException.class,
@@ -187,12 +195,12 @@ class PracticeSessionServiceTest {
     @Test
     void 非法自评返回400且合法自评生效() {
         PracticeSession session = PracticeSession.create("s-1", USER_ID, PracticeSource.BANK_RECOMMEND, null, List.of());
-        when(sessionRepository.findByIdAndUserId("s-1", USER_ID)).thenReturn(Optional.of(session));
+        when(sessionRepository.lockOwnedSession("s-1", USER_ID)).thenReturn(Optional.of(session));
         assertThatThrownBy(() -> service.applySelfRating(USER_ID, "s-1", "r-1", new SelfRatingCommand("OK")))
                 .isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getCode()).isEqualTo("INVALID_SELF_RATING"));
 
-        when(recordRepository.findByIdAndSessionId("r-1", "s-1"))
+        when(recordRepository.lockRecord("r-1", "s-1"))
                 .thenReturn(Optional.of(PracticeRecord.forBankQuestion("r-1", "s-1", "q-1")));
         when(questionRepository.findById("q-1")).thenReturn(Optional.of(bankQuestion("q-1")));
         PracticeRecordView view = service.applySelfRating(USER_ID, "s-1", "r-1", new SelfRatingCommand("fuzzy"));
@@ -203,7 +211,7 @@ class PracticeSessionServiceTest {
     void 结束会话幂等且AI题记录不触发题库查询() {
         PracticeSession session = PracticeSession.create("s-1", USER_ID, PracticeSource.AI_GENERATED,
                 "{\"requestId\":\"rid\"}", List.of());
-        when(sessionRepository.findByIdAndUserId("s-1", USER_ID)).thenReturn(Optional.of(session));
+        when(sessionRepository.lockOwnedSession("s-1", USER_ID)).thenReturn(Optional.of(session));
         when(recordRepository.findBySessionIdOrderByAnsweredAtAsc("s-1"))
                 .thenReturn(List.of(PracticeRecord.forGeneratedQuestion("r-1", "s-1",
                         "{\"title\":\"AI 题\",\"content\":\"描述\",\"type\":\"CODING\",\"difficulty\":\"HARD\",\"tags\":[\"Redis\"],\"referenceAnswer\":\"要点\"}")));

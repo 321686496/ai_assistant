@@ -20,6 +20,13 @@ public interface InterviewRepository extends JpaRepository<Interview, String> {
 
     long countByStatus(String status);
 
+    @Query(value = """
+            select cast(cast(timezone('Asia/Shanghai', started_at) as date) as text), count(*)
+            from interview.interviews where started_at >= :start and started_at < :end
+            group by 1
+            """, nativeQuery = true)
+    List<Object[]> dailyStarts(@Param("start") Instant start, @Param("end") Instant end);
+
     @Query("select coalesce(sum(i.durationSec), 0) from Interview i")
     long sumDurationSec();
 

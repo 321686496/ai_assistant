@@ -149,6 +149,12 @@ public class ReportService {
         reports.deleteById(interviewId);
     }
 
+    public Map<String, Long> stats() {
+        return Map.of("ready", reports.countByStatus(Report.READY),
+                "pending", reports.countByStatus(Report.PENDING),
+                "failed", reports.countByStatus(Report.FAILED));
+    }
+
     public List<String> existsReady(Collection<String> interviewIds) {
         if (interviewIds == null || interviewIds.isEmpty()) {
             return List.of();

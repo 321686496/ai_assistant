@@ -4,8 +4,8 @@ import { clearSession, readToken, User } from "./session";
 const RAW_BASE =
   process.env.NEXT_PUBLIC_API_BASE ??
   process.env.NEXT_PUBLIC_API_BASE_URL ??
-  "http://localhost:8080";
-const BASE = RAW_BASE.replace(/\/+$/, "");
+  (process.env.NEXT_PUBLIC_BASE_PATH ? "" : "http://localhost:8080");
+const BASE = RAW_BASE.replace(/\/+$/, "") || (process.env.NEXT_PUBLIC_BASE_PATH ?? "");
 
 const PREFIX = "/api/v2";
 
@@ -122,9 +122,9 @@ export function apiBase(): string {
 export function wsUrl(token: string): string {
   // 同源部署时按当前页面协议与域名拼接 WebSocket 地址
   let base = BASE;
-  if (!base && typeof window !== "undefined") {
+  if ((base === "" || base.startsWith("/")) && typeof window !== "undefined") {
     const scheme = window.location.protocol === "https:" ? "wss" : "ws";
-    base = `${scheme}://${window.location.host}`;
+    base = `${scheme}://${window.location.host}${base}`;
   } else {
     base = base.replace(/^http/, "ws");
   }

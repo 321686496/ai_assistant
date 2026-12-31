@@ -8,5 +8,8 @@ import java.util.Map;
  */
 public record OverviewView(long userCount, long activeUsers, long interviewCount, long finishedInterviews,
                            long reportCount, long orderCount, long revenueCents, long scenarioCount,
-                           String serviceStatus, Instant checkedAt, Map<String, String> services) {
+                           String serviceStatus, Instant checkedAt, Map<String, String> services,
+                           Long activeInterviews, Long interviewMinutes, Long activeScenarios,
+                           Long debitedMinutes, Long debitedCredits, Long totalOrders, Long pendingOrders,
+                           Long cancelledOrders, Long pendingReports, Long failedReports) {
 }

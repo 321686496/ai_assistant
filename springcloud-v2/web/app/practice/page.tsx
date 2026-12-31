@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { asRecord, get, post } from "@/lib/api";
 import { errText } from "@/lib/format";
 import {
-  AiFeedback, DIFFICULTY_LABEL, PositionView, PRACTICE_SOURCE_LABEL,
+  AiFeedback, DIFFICULTY_LABEL, GradingMode, PositionView, PRACTICE_SOURCE_LABEL,
   PracticeRecordView, PracticeSessionView, QUESTION_TYPES, QUESTION_TYPE_LABEL,
   QuestionType, ResumeView, SELF_RATING_LABEL, SelfRating, VERDICT_LABEL,
   normalizePracticeRecord, normalizePracticeSession, normalizePracticeSessions,
@@ -69,6 +69,14 @@ function PracticeContent() {
   const [answer, setAnswer] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [finishing, setFinishing] = useState(false);
+  const [gradingMode, setGradingMode] = useState<GradingMode>("IMMEDIATE");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [history, setHistory] = useState<PracticeSessionView[]>([]);
+  const [historyPage, setHistoryPage] = useState(0);
+  const [historyError, setHistoryError] = useState(false);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   // 支持 ?session= 直接进入会话（错题重练 / 智能体跳转）
   useEffect(() => {
@@ -85,11 +93,53 @@ function PracticeContent() {
   }, []);
   useEffect(loadHome, [loadHome]);
 
+  const loadHistory = useCallback(async (page: number) => {
+    setHistoryError(false);
+    setHistoryLoading(true);
+    try {
+      const raw = await get<unknown>(`/questions/practice-sessions?status=FINISHED&page=${page}&size=10`);
+      const items = normalizePracticeSessions(raw);
+      setHistory((prev) => page === 0 ? items : [...prev, ...items.filter((item) => !prev.some((old) => old.id === item.id))]);
+      setHistoryPage(items.length === 10 ? page + 1 : -1);
+      setHistoryLoaded(true);
+    } catch {
+      setHistoryError(true);
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+  useEffect(() => { void loadHistory(0); }, [loadHistory]);
+
+  const sessionId = session?.id;
+  const pending = session?.records?.some((record) => record.gradingStatus === "QUEUED" || record.gradingStatus === "GRADING") ?? false;
+  useEffect(() => {
+    if (!sessionId || !pending || submitting || finishing || retrying) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const next = normalizePracticeSession(await get<unknown>(`/questions/practice-sessions/${sessionId}`));
+        if (!cancelled) setSession((prev) => prev?.id === sessionId ? {
+          ...prev,
+          records: prev.records?.map((record) => {
+            const updated = next.records?.find((item) => item.id === record.id);
+            if (!updated || !["QUEUED", "GRADING"].includes(record.gradingStatus)) return record;
+            return { ...record, gradingStatus: updated.gradingStatus, aiFeedback: updated.aiFeedback };
+          }) ?? null,
+        } : prev);
+      } catch { /* transient refresh failure; keep the saved result and try again */ }
+      if (!cancelled) timer = setTimeout(refresh, 2000);
+    };
+    timer = setTimeout(refresh, 1000);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [sessionId, pending, submitting, finishing, retrying]);
+
   async function openSession(sessionId: string) {
     try {
       const raw = await get<unknown>(`/questions/practice-sessions/${sessionId}`);
       const s = normalizePracticeSession(raw);
       setSession(s);
+      setSelectedId(null);
       setAnswer("");
       window.history.replaceState(null, "", `/practice?session=${encodeURIComponent(s.id)}`);
     } catch (e) {
@@ -105,6 +155,7 @@ function PracticeContent() {
         positionId: positionId || undefined,
         resumeId: resumeId || undefined,
         size,
+        gradingMode,
       });
       const s = normalizePracticeSession(raw);
       setSession(s);
@@ -124,6 +175,7 @@ function PracticeContent() {
         positionId: positionId || undefined,
         resumeId: resumeId || undefined,
         count,
+        gradingMode,
         types: types.length ? types : undefined,
         requestId: newRequestId(),
       });
@@ -144,12 +196,18 @@ function PracticeContent() {
 
   const records = session?.records ?? [];
   const currentIndex = records.findIndex((r) => !r.answered);
-  const current: PracticeRecordView | null = currentIndex >= 0
-    ? records[currentIndex]
-    : records.length > 0 ? records[records.length - 1] : null;
-  const answeredCount = records.filter((r) => r.answered).length;
   const isOngoing = session?.status === "ONGOING";
-  const canAnswer = isOngoing && current !== null && !current.answered;
+  const current = records.find((r) => r.id === selectedId)
+    ?? (isOngoing && currentIndex >= 0 ? records[currentIndex] : records[0]);
+  const answeredCount = records.filter((r) => r.answered).length;
+  const graded = records.flatMap((r) => r.aiFeedback ? [r.aiFeedback.score] : []);
+  const deferred = session?.gradingMode === "AFTER_FINISH";
+
+  function updateRecord(updated: PracticeRecordView) {
+    setSession((prev) => prev?.id === updated.sessionId
+      ? { ...prev, records: (prev.records ?? []).map((r) => r.id === updated.id ? updated : r) }
+      : prev);
+  }
 
   async function submitAnswer() {
     if (!session || !current || !answer.trim()) return;
@@ -162,13 +220,12 @@ function PracticeContent() {
       });
       const body = asRecord(raw);
       const updated = normalizePracticeRecord(body.record);
-      setSession((prev) => prev
-        ? { ...prev, records: (prev.records ?? []).map((r) => (r.id === updated.id ? updated : r)) }
-        : prev);
-      const error = typeof body.error === "string" && body.error ? body.error : null;
-      if (error) showToast(`批改失败可重试：${error}`, true);
-      else showToast("已提交，AI 批改完成");
+      updateRecord(updated);
+      const next = records.find((r) => r.id !== current.id && !r.answered);
+      setSelectedId(deferred ? next?.id ?? current.id : current.id);
       setAnswer("");
+      showToast(deferred ? "作答已保存" : "作答已保存，阅卷不影响继续答题");
+      if (deferred && !next) await finish(true);
     } catch (e) {
       showToast(errText(e), true);
     } finally {
@@ -176,26 +233,17 @@ function PracticeContent() {
     }
   }
 
-  // 批改失败重试：重发同请求；后端 record 已作答会返回 409，此时引导自评
   async function retryGrading() {
-    if (!session || !current) return;
-    setSubmitting(true);
+    if (!session || !current || retrying) return;
+    setRetrying(true);
     try {
-      const raw = await post<unknown>(`/questions/practice-sessions/${session.id}/answers`, {
-        recordId: current.id,
-        userAnswer: current.userAnswer,
-        requestId: newRequestId(),
-      });
-      const body = asRecord(raw);
-      const updated = normalizePracticeRecord(body.record);
-      setSession((prev) => prev
-        ? { ...prev, records: (prev.records ?? []).map((r) => (r.id === updated.id ? updated : r)) }
-        : prev);
-      showToast("批改已生成");
+      const raw = await post<unknown>(`/questions/practice-sessions/${session.id}/records/${current.id}/retry-grading`);
+      updateRecord(normalizePracticeRecord(raw));
+      showToast("已重新安排阅卷");
     } catch (e) {
-      showToast("作答已保存；AI 批改暂不可用，可直接自评后继续", true);
+      showToast(errText(e), true);
     } finally {
-      setSubmitting(false);
+      setRetrying(false);
     }
   }
 
@@ -225,16 +273,18 @@ function PracticeContent() {
     }
   }
 
-  async function finish() {
-    if (!session) return;
+  async function finish(allSaved = false) {
+    if (!session || finishing) return;
     const unanswered = (session.records ?? []).filter((r) => !r.answered).length;
-    if (unanswered > 0 && !window.confirm(`还有 ${unanswered} 题未作答，确定结束会话？`)) return;
+    if (!allSaved && unanswered > 0 && !window.confirm(`还有 ${unanswered} 题未作答，确定交卷？`)) return;
     setFinishing(true);
     try {
       const raw = await post<unknown>(`/questions/practice-sessions/${session.id}/finish`);
       setSession(normalizePracticeSession(raw));
-      showToast("会话已结束，可到「错题复盘」查看统计");
+      setSelectedId(null);
+      showToast("已交卷，可在下方逐题查看成绩");
       loadHome();
+      void loadHistory(0);
     } catch (e) {
       showToast(errText(e), true);
     } finally {
@@ -244,6 +294,8 @@ function PracticeContent() {
 
   function backHome() {
     setSession(null);
+    setSelectedId(null);
+    setAnswer("");
     window.history.replaceState(null, "", "/practice");
     loadHome();
   }
@@ -252,7 +304,7 @@ function PracticeContent() {
   if (session) {
     return (
       <div className="page">
-        <button className="ghost" onClick={backHome}>← 返回刷题首页</button>
+        <button className="ghost" onClick={backHome} disabled={submitting || finishing || retrying}>返回刷题首页</button>
         <header className="page-heading" style={{ marginTop: 12 }}>
           <h1>刷题 · {PRACTICE_SOURCE_LABEL[session.source]}</h1>
           <p className="hint">
@@ -260,7 +312,20 @@ function PracticeContent() {
             {session.source === "AI_GENERATED" && session.context && " · 题组因你的职位/简历而生，可在错题页溯源"}
             {" "}· 创建于 {isoTime(session.createdAt)}
           </p>
+          <p className="hint">{deferred ? "交卷后统一阅卷" : "提交后立即阅卷"}</p>
+          {!isOngoing && <p role="status">已阅 {graded.length}/{answeredCount} 题{graded.length > 0 && ` · 已阅平均分 ${Math.round(graded.reduce((sum, score) => sum + score, 0) / graded.length)}`}{pending && " · 阅卷中，结果将自动更新"}</p>}
         </header>
+
+        <nav aria-label="题号导航" className="toolbar" style={{ flexWrap: "wrap", marginBottom: 12 }}>
+          {records.map((r, i) => (
+            <button type="button" key={r.id} aria-current={current?.id === r.id ? "step" : undefined}
+              title={r.title} disabled={submitting || finishing}
+              className={current?.id === r.id ? "btn-sm" : "ghost btn-sm"}
+              onClick={() => { setAnswer(""); setSelectedId(r.id); }}>
+              {i + 1} · {r.aiFeedback ? `${r.aiFeedback.score} 分` : r.answered ? "已答" : "未答"}
+            </button>
+          ))}
+        </nav>
 
         {records.length === 0 && <p className="empty">该会话没有题目</p>}
 
@@ -286,26 +351,31 @@ function PracticeContent() {
             {!current.answered && isOngoing && (
               <>
                 <textarea className="pre-wrap" rows={8} style={{ width: "100%", marginTop: 10 }} value={answer}
-                  onChange={(e) => setAnswer(e.target.value)} placeholder="写下你的回答（提交后 AI 批改）" />
+                  onChange={(e) => setAnswer(e.target.value)} aria-label="我的作答" placeholder="写下你的回答" disabled={submitting || finishing} />
                 <div className="toolbar" style={{ marginTop: 10 }}>
-                  <button onClick={submitAnswer} disabled={submitting || !answer.trim()}>
+                  <button onClick={submitAnswer} disabled={submitting || finishing || !answer.trim()}>
                     {submitting ? "提交中…" : "提交作答"}
                   </button>
-                  <span className="hint">第 {currentIndex + 1} / {records.length} 题</span>
+                  <span className="hint">第 {records.indexOf(current) + 1} / {records.length} 题</span>
                 </div>
               </>
             )}
 
+            {!current.answered && !isOngoing && <p className="hint">本题未作答，不计入平均分。</p>}
+            {!current.answered && current.referenceAnswer && <details><summary>查看参考答案</summary><p className="pre-wrap">{current.referenceAnswer}</p></details>}
             {current.answered && (
               <>
                 <div className="ai-card" style={{ marginTop: 12 }}>
                   <h4>我的作答</h4>
                   <p className="pre-wrap">{current.userAnswer}</p>
                   <p className="hint">作答于 {isoTime(current.answeredAt)}</p>
-                  {current.aiFeedback === null && (
+                  {!current.aiFeedback && (
                     <div className="toolbar" style={{ margin: 0 }}>
-                      <span className="hint" style={{ color: "var(--amber)" }}>批改失败可重试（作答已保存）</span>
-                      {isOngoing && <button className="btn-sm" onClick={retryGrading} disabled={submitting}>{submitting ? "重试中…" : "重试批改"}</button>}
+                      <span className="hint" role="status">{current.gradingStatus === "DEFERRED" ? "交卷后统一阅卷" :
+                        current.gradingStatus === "QUEUED" ? "等待阅卷" : current.gradingStatus === "GRADING" ? "正在阅卷，可以先继续答题" :
+                        current.gradingStatus === "FAILED" ? "阅卷失败，答案已保存" : "这道题还没有阅卷结果"}</span>
+                      {["FAILED", "NOT_GRADED"].includes(current.gradingStatus) && !(isOngoing && deferred) &&
+                        <button className="btn-sm" onClick={retryGrading} disabled={retrying || finishing}>{retrying ? "提交中…" : "重新阅卷"}</button>}
                     </div>
                   )}
                 </div>
@@ -322,7 +392,7 @@ function PracticeContent() {
                     <p className="hint">{current.generatedQuestion.content}</p>
                   </details>
                 )}
-                {isOngoing && (
+                {(!isOngoing || !deferred) && (
                   <div className="toolbar" style={{ marginTop: 10 }}>
                     <span className="hint">自评：</span>
                     {(["MASTERED", "FUZZY", "FAILED"] as SelfRating[]).map((rating) => (
@@ -342,15 +412,12 @@ function PracticeContent() {
           </article>
         )}
 
-        <div className="toolbar" style={{ marginTop: 14 }}>
-          {records.map((r, i) => (
-            <span key={r.id} className={`badge ${!r.answered ? "" : r.selfRating === "MASTERED" ? "green" : r.selfRating === "FAILED" ? "red" : r.selfRating === "FUZZY" ? "amber" : "amber"}`} title={r.title}>
-              {i + 1}
-            </span>
-          ))}
-          {isOngoing && <span style={{ flex: 1 }} />}
-          {isOngoing && <button className="ghost" onClick={finish} disabled={finishing}>{finishing ? "结束中…" : "结束会话"}</button>}
-        </div>
+        {isOngoing && <div className="toolbar" style={{ marginTop: 14 }}>
+          {current?.answered && currentIndex >= 0 && <button onClick={() => { setAnswer(""); setSelectedId(records[currentIndex].id); }} disabled={finishing}>继续答题</button>}
+          <button className={currentIndex >= 0 ? "ghost" : undefined} onClick={() => void finish()} disabled={finishing || submitting}>
+            {finishing ? "交卷中…" : "交卷并查看结果"}
+          </button>
+        </div>}
       </div>
     );
   }
@@ -360,7 +427,7 @@ function PracticeContent() {
     <div className="page">
       <header className="page-heading">
         <h1>刷题</h1>
-        <p className="hint">按当前申请职位与简历标签推荐题库题，或让 AI 针对目标 JD 生成题组；逐题作答后 AI 批改并自评，错题进入复盘。</p>
+        <p className="hint">从题库推荐或 AI 生成的题组开始练习，选择何时阅卷。</p>
       </header>
 
       <section className="card" style={{ padding: 16 }}>
@@ -374,7 +441,12 @@ function PracticeContent() {
             <option value="">不关联</option>
             {resumes.map((r) => <option key={r.id} value={r.id}>{r.filename}（v{r.version}）</option>)}
           </select></label>
+          <label>阅卷方式<select value={gradingMode} onChange={(e) => setGradingMode(e.target.value as GradingMode)} disabled={starting || generating}>
+            <option value="IMMEDIATE">提交后立即阅卷</option>
+            <option value="AFTER_FINISH">答完后统一阅卷</option>
+          </select></label>
         </div>
+        <p className="hint">{gradingMode === "IMMEDIATE" ? "每题提交后开始阅卷，不用等结果就能继续答题。" : "逐题保存并继续，最后一题提交后统一阅卷。"}</p>
         <div className="toolbar" style={{ margin: "0 0 10px" }}>
           <button className={tab === "bank" ? "btn-sm" : "ghost btn-sm"} onClick={() => setTab("bank")}>题库推荐</button>
           <button className={tab === "ai" ? "btn-sm" : "ghost btn-sm"} onClick={() => setTab("ai")}>AI 生题（消耗 1 次配额）</button>
@@ -425,6 +497,27 @@ function PracticeContent() {
           <span className="badge amber">继续</span>
         </div>
       ))}
+      <section aria-labelledby="practice-history">
+        <div className="section-head">
+          <h2 id="practice-history" className="section-title">刷题历史</h2>
+          <p className="hint">打开已交卷的练习，按题号查看答案和阅卷结果。</p>
+        </div>
+        {historyLoading && <p className="hint" role="status">正在加载历史记录…</p>}
+        {historyLoaded && !historyError && history.length === 0 && <p className="empty">还没有已交卷的练习</p>}
+        {history.map((s) => (
+          <div className="list-item card" key={s.id} style={{ padding: 14, marginTop: 10 }}>
+            <div>
+              <div className="t">{PRACTICE_SOURCE_LABEL[s.source]} · {isoTime(s.finishedAt ?? s.createdAt)}</div>
+              <div className="meta">{s.gradingMode === "AFTER_FINISH" ? "交卷后统一阅卷" : "提交后立即阅卷"}</div>
+            </div>
+            <button className="ghost btn-sm" onClick={() => void openSession(s.id)}>查看详情</button>
+          </div>
+        ))}
+        {historyError && <p role="alert">历史记录加载失败。</p>}
+        {historyPage >= 0 && !historyLoading && (historyLoaded || historyError) && (
+          <button className="ghost btn-sm" style={{ marginTop: 10 }} onClick={() => void loadHistory(historyPage)}>{historyError ? "重新加载" : "加载更多"}</button>
+        )}
+      </section>
     </div>
   );
 }

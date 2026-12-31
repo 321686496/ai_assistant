@@ -67,7 +67,8 @@ function BillingContent() {
         const body = asRecord(raw);
         const orderId = String(body.id ?? body.orderId ?? "");
         const payUrl = String(body.payUrl ?? body.pay_url ?? "");
-        window.open(payUrl || `/pay/dummy?order_id=${encodeURIComponent(orderId)}`, "_blank");
+        const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+        window.open(payUrl || `${basePath}/pay/dummy?order_id=${encodeURIComponent(orderId)}`, "_blank");
 
         if (timerRef.current) window.clearInterval(timerRef.current);
         let polls = 0;

@@ -1,0 +1,21 @@
+.stack { display: grid; gap: 16px; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.toolbar p, .toolbar h2 { margin: 0; }
+.toolbar button, .table button { min-height: 40px; }
+.toolbar input { width: min(100%, 18rem); }
+.grid, .permissions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 12px; }
+.role { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.role h2 { font-size: 1.1rem; }
+.role p { margin: 0; }
+.role > .toolbar:last-child { margin-top: auto; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.form { border: 0; min-width: 0; margin: 0; padding: 0; display: grid; gap: 14px; }
+.permissionGroup { min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+.permissionGroup legend { font-weight: 600; padding: 0 4px; }
+.check { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.check input { width: 16px; height: 16px; flex: 0 0 16px; }
+.check small, .secondary { display: block; color: var(--muted); }
+.table { max-width: 100%; overflow-x: auto; }
+.audit { min-width: 10rem; max-width: 22rem; margin: 8px 0; }
+.audit dt { font-weight: 600; }
+.audit dd { margin: 0 0 8px; font-family: monospace; white-space: pre-wrap; overflow-wrap: anywhere; }

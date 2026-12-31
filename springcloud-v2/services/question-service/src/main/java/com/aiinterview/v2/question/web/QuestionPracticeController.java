@@ -84,6 +84,12 @@ public class QuestionPracticeController {
                 sessionId, recordId, command));
     }
 
+    @PostMapping("/practice-sessions/{sessionId}/records/{recordId}/retry-grading")
+    public ApiResponse<PracticeRecordView> retryGrading(@PathVariable String sessionId,
+                                                        @PathVariable String recordId) {
+        return ApiResponse.ok(practiceSessionService.retryGrading(UserContext.requireUserId(), sessionId, recordId));
+    }
+
     @PostMapping("/practice-sessions/{sessionId}/finish")
     public ApiResponse<PracticeSessionView> finish(@PathVariable String sessionId) {
         return ApiResponse.ok(practiceSessionService.finish(UserContext.requireUserId(), sessionId));

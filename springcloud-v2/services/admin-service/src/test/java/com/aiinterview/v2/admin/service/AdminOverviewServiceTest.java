@@ -3,18 +3,27 @@ package com.aiinterview.v2.admin.service;
 import com.aiinterview.v2.admin.client.CareerAdminClient;
 import com.aiinterview.v2.admin.client.InterviewAdminClient;
 import com.aiinterview.v2.admin.client.PaymentAdminClient;
+import com.aiinterview.v2.admin.client.ReportAdminClient;
 import com.aiinterview.v2.admin.client.UserAdminClient;
 import com.aiinterview.v2.admin.dto.InterviewStats;
 import com.aiinterview.v2.admin.dto.OverviewView;
 import com.aiinterview.v2.admin.dto.ScenarioView;
 import com.aiinterview.v2.common.api.ApiResponse;
+import com.aiinterview.v2.common.api.DailyPaymentStats;
+import com.aiinterview.v2.common.error.BusinessException;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -27,8 +36,9 @@ class AdminOverviewServiceTest {
     private final InterviewAdminClient interviewAdminClient = mock(InterviewAdminClient.class);
     private final PaymentAdminClient paymentAdminClient = mock(PaymentAdminClient.class);
     private final CareerAdminClient careerAdminClient = mock(CareerAdminClient.class);
+    private final ReportAdminClient reportAdminClient = mock(ReportAdminClient.class);
     private final AdminOverviewService service =
-            new AdminOverviewService(userAdminClient, interviewAdminClient, paymentAdminClient, careerAdminClient);
+            new AdminOverviewService(userAdminClient, interviewAdminClient, paymentAdminClient, careerAdminClient, reportAdminClient);
 
     @Test
     void downstreamFailureDegradesToZeroAndMarksDown() {
@@ -79,5 +89,46 @@ class AdminOverviewServiceTest {
         assertEquals("UP", view.services().get("scenario"));
         assertEquals("UP", view.services().get("payment"));
         assertEquals("UP", view.services().get("career"));
+        assertEquals(3L, view.activeInterviews());
+        assertEquals(900L, view.interviewMinutes());
+        assertEquals(0L, view.activeScenarios());
+        assertEquals("DOWN", view.services().get("report"));
+    }
+
+    @Test
+    void distinguishesReadyReportsFromPendingAndFailed() {
+        when(reportAdminClient.stats()).thenReturn(ApiResponse.ok(Map.of("ready", 12L, "pending", 2L, "failed", 1L)));
+        OverviewView view = service.overview();
+        assertEquals(12, view.reportCount());
+        assertEquals(2L, view.pendingReports());
+        assertEquals(1L, view.failedReports());
+        assertEquals("UP", view.services().get("report"));
+    }
+
+    @Test
+    void alignsDailySeriesInShanghaiAndDoesNotReplaceFailedSourcesWithZero() {
+        ZoneId shanghai = ZoneId.of("Asia/Shanghai");
+        when(userAdminClient.daily(anyString(), anyString())).thenAnswer(call -> {
+            String start = call.getArgument(0);
+            String end = call.getArgument(1);
+            LocalDate firstDay = Instant.parse(start).atZone(shanghai).toLocalDate();
+            assertEquals(firstDay.atStartOfDay(shanghai).toInstant(), Instant.parse(start));
+            assertEquals(firstDay.plusDays(6), Instant.parse(end).atZone(shanghai).toLocalDate());
+            return ApiResponse.ok(Map.of(firstDay.toString(), 3L));
+        });
+        when(interviewAdminClient.daily(anyString(), anyString())).thenThrow(new IllegalStateException());
+        when(paymentAdminClient.daily(anyString(), anyString())).thenAnswer(call -> {
+            String end = call.getArgument(1);
+            String paidDay = Instant.parse(end).atZone(shanghai).toLocalDate().toString();
+            return ApiResponse.ok(Map.of(paidDay, new DailyPaymentStats(2, 7800)));
+        });
+
+        var view = service.trends(7);
+        assertEquals(7, view.dates().size());
+        assertEquals(List.of(3L, 0L, 0L, 0L, 0L, 0L, 0L), view.series().get("registrations"));
+        assertFalse(view.series().containsKey("interviews"));
+        assertEquals(List.of(0L, 0L, 0L, 0L, 0L, 0L, 2L), view.series().get("paidOrders"));
+        assertEquals(7800L, view.series().get("revenueCents").getLast());
+        assertThrows(BusinessException.class, () -> service.trends(31));
     }
 }

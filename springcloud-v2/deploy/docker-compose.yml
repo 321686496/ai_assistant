@@ -18,7 +18,7 @@ x-service-env: &service-env
   RABBITMQ_USERNAME: "${RABBITMQ_USER:-ai_interview}"
   RABBITMQ_PASSWORD: "${RABBITMQ_PASSWORD:-change-me}"
 
-# Gateway 不需要数据库，只需注册中心与 JWT/签名密钥
+# Gateway 不直连数据库；通过内部令牌向 admin-service 查询实时后台权限
 x-gateway-env: &gateway-env
   JAVA_TOOL_OPTIONS: "-Xmx192m -XX:MaxMetaspaceSize=160m -Xss512k"
   NACOS_SERVER_ADDR: "${INFRA_HOST:-192.168.0.251}:8848"
@@ -26,6 +26,7 @@ x-gateway-env: &gateway-env
   NACOS_PASSWORD: "${NACOS_PASSWORD:-nacos}"
   JWT_SECRET: "${JWT_SECRET:-local-dev-jwt-secret-change-me-please}"
   GATEWAY_SIGNATURE_SECRET: "${GATEWAY_SIGNATURE_SECRET:-local-dev-gateway-secret-change-me}"
+  INTERNAL_TOKEN: "${INTERNAL_TOKEN:-local-dev-internal-token-change-me}"
 
 # 所有 Java 服务共用同一个多阶段 Dockerfile，仅通过 SERVICE_DIR 区分模块
 x-java-build: &java-build
@@ -212,6 +213,7 @@ services:
       args:
         # 空字符串表示与页面同源，由 Caddy 转发 /api 与 /ws 到网关
         NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-}
+        NEXT_PUBLIC_BASE_PATH: ${NEXT_PUBLIC_BASE_PATH:-}
     environment:
       NODE_ENV: production
       PORT: 3000

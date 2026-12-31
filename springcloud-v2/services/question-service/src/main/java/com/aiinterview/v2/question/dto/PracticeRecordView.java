@@ -16,17 +16,16 @@ import java.util.List;
 public record PracticeRecordView(String id, String sessionId, String questionId, JsonNode generatedQuestion,
                                  String title, String content, String type, String difficulty, List<String> tags,
                                  String referenceAnswer, String userAnswer, String selfRating, JsonNode aiFeedback,
-                                 boolean answered, Instant answeredAt, boolean adopted) {
+                                 boolean answered, Instant answeredAt, boolean adopted, String gradingStatus) {
 
     public static PracticeRecordView of(PracticeRecord record, Question question, ObjectMapper mapper) {
-        JsonNode generated = null;
-        if (record.getGeneratedQuestionJson() != null) {
-            try {
-                generated = mapper.readTree(record.getGeneratedQuestionJson());
-            } catch (Exception ignored) {
-                generated = null;
-            }
-        }
+        return of(record, question, mapper, record.isAnswered());
+    }
+
+    public static PracticeRecordView of(PracticeRecord record, Question question, ObjectMapper mapper, boolean reveal) {
+        JsonNode generated = readJson(record.getGeneratedQuestionJson(), mapper);
+        JsonNode snapshot = generated != null ? generated : readJson(record.getQuestionSnapshotJson(), mapper);
+        if (snapshot != null && snapshot.isObject()) question = null;
         boolean answered = record.isAnswered();
         String title;
         String content;
@@ -40,18 +39,14 @@ public record PracticeRecordView(String id, String sessionId, String questionId,
             type = question.getType().name();
             difficulty = question.getDifficulty().name();
             tags = question.tagList();
-            if (answered) {
-                referenceAnswer = question.getReferenceAnswer();
-            }
-        } else if (generated != null && generated.isObject()) {
-            title = textOr(generated, "title", "");
-            content = textOr(generated, "content", "");
-            type = textOr(generated, "type", "CONCEPT");
-            difficulty = textOr(generated, "difficulty", "MEDIUM");
-            tags = stringList(generated.path("tags"));
-            if (answered) {
-                referenceAnswer = textOr(generated, "referenceAnswer", null);
-            }
+            if (reveal) referenceAnswer = question.getReferenceAnswer();
+        } else if (snapshot != null && snapshot.isObject()) {
+            title = textOr(snapshot, "title", "");
+            content = textOr(snapshot, "content", "");
+            type = textOr(snapshot, "type", "CONCEPT");
+            difficulty = textOr(snapshot, "difficulty", "MEDIUM");
+            tags = stringList(snapshot.path("tags"));
+            if (reveal) referenceAnswer = textOr(snapshot, "referenceAnswer", null);
         } else {
             title = "题目已删除";
             content = "";
@@ -59,18 +54,26 @@ public record PracticeRecordView(String id, String sessionId, String questionId,
             difficulty = "MEDIUM";
             tags = List.of();
         }
-        JsonNode aiFeedback = null;
-        if (record.getAiFeedbackJson() != null) {
-            try {
-                aiFeedback = mapper.readTree(record.getAiFeedbackJson());
-            } catch (Exception ignored) {
-                aiFeedback = null;
-            }
-        }
-        return new PracticeRecordView(record.getId(), record.getSessionId(), record.getQuestionId(), generated,
+        JsonNode feedback = readJson(record.getAiFeedbackJson(), mapper);
+        boolean graded = feedback != null && feedback.isObject() && feedback.path("score").isNumber();
+        String gradingStatus = record.getGradingStatus();
+        if (gradingStatus == null) gradingStatus = !answered ? "UNANSWERED" : graded ? "GRADED" : "NOT_GRADED";
+        JsonNode publicGenerated = generated == null ? null : mapper.createObjectNode()
+                .put("title", title).put("content", content).put("type", type).put("difficulty", difficulty)
+                .set("tags", mapper.valueToTree(tags));
+        return new PracticeRecordView(record.getId(), record.getSessionId(), record.getQuestionId(), publicGenerated,
                 title, content, type, difficulty, tags, referenceAnswer, record.getUserAnswer(),
                 record.getSelfRating() == null ? null : record.getSelfRating().name(),
-                aiFeedback, answered, record.getAnsweredAt(), record.isAdopted());
+                reveal && graded ? feedback : null, answered, record.getAnsweredAt(), record.isAdopted(), gradingStatus);
+    }
+
+    private static JsonNode readJson(String json, ObjectMapper mapper) {
+        if (json == null) return null;
+        try {
+            return mapper.readTree(json);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     static String textOr(JsonNode node, String field, String fallback) {

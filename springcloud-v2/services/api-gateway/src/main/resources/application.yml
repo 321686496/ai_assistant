@@ -77,6 +77,7 @@ ai:
     jwt-secret: ${JWT_SECRET:dev-only-secret-change-me-please}
     jwt-ttl: ${JWT_TTL:12h}
     gateway-secret: ${GATEWAY_SIGNATURE_SECRET:dev-only-secret-change-me-please}
+    internal-token: ${INTERNAL_TOKEN:dev-only-secret-change-me-please}
 
 management:
   endpoints:

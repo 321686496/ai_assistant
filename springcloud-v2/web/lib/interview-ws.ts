@@ -10,9 +10,11 @@ import { liveStore, RagRef, Speaker } from "./store";
 
 type Handler = (msg: Record<string, unknown>) => void;
 
-const KEY_INTERVIEW = "interview_id";
-const KEY_SEQ = "last_seq";
-const KEY_STARTED = "started_at";
+const basePath = process.env.NEXT_PUBLIC_BASE_PATH;
+const sessionKey = (key: string) => basePath ? `${basePath}:${key}` : key;
+const KEY_INTERVIEW = sessionKey("interview_id");
+const KEY_SEQ = sessionKey("last_seq");
+const KEY_STARTED = sessionKey("started_at");
 
 export function clearLiveSession(): void {
   if (typeof window === "undefined") return;

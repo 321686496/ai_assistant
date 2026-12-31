@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 
 import java.util.List;
 import java.util.Map;
@@ -24,6 +25,9 @@ public interface InterviewAdminClient {
 
     @GetMapping("/interviews/stats")
     ApiResponse<InterviewStats> stats();
+
+    @GetMapping("/interviews/stats/daily")
+    ApiResponse<Map<String, Long>> daily(@RequestParam("start") String start, @RequestParam("end") String end);
 
     @GetMapping("/interviews/{interviewId}")
     ApiResponse<JsonNode> detail(@PathVariable("interviewId") String interviewId);

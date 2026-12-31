@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
@@ -41,6 +42,14 @@ public class InternalUserController {
     @PostMapping("/sync")
     public ApiResponse<ProfileView> sync(@Valid @RequestBody ProfileSyncRequest request) {
         return ApiResponse.ok(quotaService.sync(request));
+    }
+
+    @PostMapping("/account-statuses")
+    public ApiResponse<Map<String, Boolean>> accountStatuses(@RequestBody List<String> ids) {
+        if (ids.size() > 100 || ids.stream().anyMatch(id -> id == null || id.isBlank() || id.length() > 36)) {
+            throw com.aiinterview.v2.common.error.BusinessException.badRequest("INVALID_ACCOUNT_IDS", "账号列表无效");
+        }
+        return ApiResponse.ok(quotaService.accountStatuses(ids));
     }
 
     @GetMapping("/{id}")
@@ -125,5 +134,10 @@ public class InternalUserController {
     @GetMapping("/stats")
     public ApiResponse<Map<String, Object>> stats() {
         return ApiResponse.ok(quotaService.stats());
+    }
+
+    @GetMapping("/stats/daily")
+    public ApiResponse<Map<String, Long>> daily(@RequestParam Instant start, @RequestParam Instant end) {
+        return ApiResponse.ok(quotaService.dailyRegistrations(start, end));
     }
 }

@@ -59,7 +59,7 @@ public class WikiController {
      */
     @PostMapping("/ingest")
     public ApiResponse<WikiEntryView> ingest(@RequestParam("file") MultipartFile file) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.KNOWLEDGE_WRITE);
         try {
             return ApiResponse.ok(wikiService.ingest(file.getOriginalFilename(), file.getBytes()));
         } catch (IOException e) {
@@ -74,28 +74,28 @@ public class WikiController {
 
     @PostMapping
     public ApiResponse<WikiEntryView> create(@RequestBody WikiCommand command) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.KNOWLEDGE_WRITE);
         return ApiResponse.ok(wikiService.create(command.title(), command.category(),
                 command.tags(), command.content()));
     }
 
     @PutMapping("/{id}")
     public ApiResponse<WikiEntryView> update(@PathVariable String id, @RequestBody WikiCommand command) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.KNOWLEDGE_WRITE);
         return ApiResponse.ok(wikiService.update(id, command.title(), command.category(),
                 command.tags(), command.content()));
     }
 
     @DeleteMapping("/{id}")
     public ApiResponse<Void> delete(@PathVariable String id) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.KNOWLEDGE_WRITE);
         wikiService.delete(id);
         return ApiResponse.ok(null);
     }
 
     @PostMapping("/reindex")
     public ApiResponse<Map<String, Object>> reindex() {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.KNOWLEDGE_WRITE);
         int count = wikiService.reindexAll();
         return ApiResponse.ok(Map.of("reindexed", count));
     }

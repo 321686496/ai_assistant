@@ -1,5 +1,6 @@
 package com.aiinterview.v2.payment.service;
 
+import com.aiinterview.v2.common.api.DailyPaymentStats;
 import com.aiinterview.v2.common.error.BusinessException;
 import com.aiinterview.v2.payment.client.UserClient;
 import com.aiinterview.v2.payment.dto.AdminPlanCommand;
@@ -18,6 +19,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -122,6 +124,17 @@ public class PaymentService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("paidOrders", orderRepository.countByStatus(OrderStateMachine.PAID));
         result.put("revenueCents", orderRepository.sumAmountCentsByStatus(OrderStateMachine.PAID));
+        result.put("totalOrders", orderRepository.count());
+        result.put("pendingOrders", orderRepository.countByStatus(OrderStateMachine.PENDING));
+        result.put("cancelledOrders", orderRepository.countByStatus(OrderStateMachine.CANCELLED));
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, DailyPaymentStats> dailyPayments(Instant start, Instant end) {
+        Map<String, DailyPaymentStats> result = new LinkedHashMap<>();
+        orderRepository.dailyPayments(OrderStateMachine.PAID, start, end).forEach(row -> result.put((String) row[0],
+                new DailyPaymentStats(((Number) row[1]).longValue(), ((Number) row[2]).longValue())));
         return result;
     }
 

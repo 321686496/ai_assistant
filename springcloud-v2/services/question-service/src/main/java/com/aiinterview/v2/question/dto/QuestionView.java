@@ -11,7 +11,7 @@ import java.util.List;
  */
 public record QuestionView(String id, String title, String content, String type, String category,
                            String difficulty, List<String> tags, String referenceAnswer,
-                           String source, String status, Instant createdAt, Instant updatedAt) {
+                           String source, String status, Instant createdAt, Instant updatedAt, String categoryId) {
 
     public static QuestionView from(Question question, boolean includeReferenceAnswer) {
         return new QuestionView(
@@ -26,6 +26,6 @@ public record QuestionView(String id, String title, String content, String type,
                 question.getSource().name(),
                 question.getStatus().name(),
                 question.getCreatedAt(),
-                question.getUpdatedAt());
+                question.getUpdatedAt(), question.getCategoryId());
     }
 }

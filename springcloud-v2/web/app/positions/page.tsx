@@ -5,7 +5,7 @@ import { asRecord, del, get, patch, post } from "@/lib/api";
 import { errText } from "@/lib/format";
 import {
   CompanyView, PositionAnalysis, PositionView,
-  normalizeCompanies, normalizePositions,
+  normalizeCompanies, normalizePositions, ensurePersonalCompany,
   newRequestId, strOf, isoTime,
 } from "@/lib/career";
 import { showToast } from "../components/Toast";
@@ -139,8 +139,15 @@ function PositionsContent() {
     if (!form.title.trim()) { showToast("职位名称必填", true); return; }
     setCreating(true);
     try {
+      const selected = companies?.find((company) => company.id === form.companyId);
+      if (form.companyId && !selected) throw new Error("所选公司已不可用，请重新选择");
+      const company = selected ? await ensurePersonalCompany(selected.name, selected) : undefined;
+      if (selected?.global && company) {
+        setCompanies((current) => [company, ...(current ?? []).filter((c) => c.id !== selected.id && c.id !== company.id)]);
+        setForm((current) => current.companyId === selected.id ? { ...current, companyId: company.id } : current);
+      }
       await post("/career/positions", {
-        companyId: form.companyId || undefined,
+        companyId: company?.id,
         title: form.title.trim(),
         sourceUrl: form.sourceUrl.trim() || undefined,
         jdText: form.jdText.trim() || undefined,

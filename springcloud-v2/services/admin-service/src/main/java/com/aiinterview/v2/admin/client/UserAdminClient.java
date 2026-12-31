@@ -9,6 +9,7 @@ import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 
@@ -29,6 +30,9 @@ public interface UserAdminClient {
     @GetMapping("/{id}")
     ApiResponse<ProfileView> profile(@PathVariable("id") String id);
 
+    @PostMapping("/account-statuses")
+    ApiResponse<Map<String, Boolean>> accountStatuses(@RequestBody List<String> ids);
+
     @PatchMapping("/{id}")
     ApiResponse<ProfileView> update(@PathVariable("id") String id, @RequestBody AdminUpdateRequest request);
 
@@ -37,4 +41,7 @@ public interface UserAdminClient {
 
     @GetMapping("/stats")
     ApiResponse<Map<String, Object>> stats();
+
+    @GetMapping("/stats/daily")
+    ApiResponse<Map<String, Long>> daily(@RequestParam("start") String start, @RequestParam("end") String end);
 }

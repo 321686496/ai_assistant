@@ -14,6 +14,11 @@ public interface PracticeSessionRepository extends JpaRepository<PracticeSession
     /** 归属校验唯一入口：查不到或不是本人一律 404。 */
     Optional<PracticeSession> findByIdAndUserId(String id, String userId);
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("select s from PracticeSession s where s.id = :id and s.userId = :userId")
+    Optional<PracticeSession> lockOwnedSession(@org.springframework.data.repository.query.Param("id") String id,
+                                                @org.springframework.data.repository.query.Param("userId") String userId);
+
     Page<PracticeSession> findByUserId(String userId, Pageable pageable);
 
     /** 列表按状态筛选（ONGOING / FINISHED），非法状态由 Service 转 400。 */

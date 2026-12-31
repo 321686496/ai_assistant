@@ -56,9 +56,15 @@ public class InternalQuestionController {
                                               @RequestParam(required = false) String category,
                                               @RequestParam(required = false) String keyword,
                                               @RequestParam(defaultValue = "0") int page,
-                                              @RequestParam(defaultValue = "20") int size) {
+                                              @RequestParam(defaultValue = "20") int size,
+                                              @RequestParam(required = false) String categoryId,
+                                              @RequestParam(required = false) com.aiinterview.v2.question.entity.Difficulty difficulty,
+                                              @RequestParam(required = false) com.aiinterview.v2.question.entity.QuestionSource source) {
+        if (categoryId == null && difficulty == null && source == null) {
+            return ApiResponse.ok(questionAdminService.list(parseStatus(status), parseType(type), category, keyword, page, size));
+        }
         return ApiResponse.ok(questionAdminService.list(parseStatus(status), parseType(type),
-                category, keyword, page, size));
+                category, keyword, page, size, categoryId, difficulty, source));
     }
 
     @PostMapping
@@ -69,6 +75,12 @@ public class InternalQuestionController {
     @GetMapping("/{id}")
     public ApiResponse<QuestionView> get(@PathVariable String id) {
         return ApiResponse.ok(questionAdminService.get(id));
+    }
+
+    @PostMapping("/{id}/update")
+    public ApiResponse<QuestionView> updateViaPost(@PathVariable String id,
+                                                   @Valid @RequestBody QuestionCommand command) {
+        return update(id, command);
     }
 
     @PatchMapping("/{id}")

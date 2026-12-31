@@ -40,40 +40,40 @@ public class AiAdminController {
 
     @GetMapping("/config-groups")
     public ApiResponse<List<AiConfigGroupService.AiGroupView>> list() {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.AI_READ);
         return ApiResponse.ok(configGroups.list());
     }
 
     @PostMapping("/config-groups")
     public ApiResponse<AiConfigGroupService.AiGroupView> create(
             @RequestBody AiConfigGroupService.AiGroupCommand command) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.AI_WRITE);
         return ApiResponse.ok(configGroups.create(command));
     }
 
     @PutMapping("/config-groups/{id}")
     public ApiResponse<AiConfigGroupService.AiGroupView> update(
             @PathVariable String id, @RequestBody AiConfigGroupService.AiGroupCommand command) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.AI_WRITE);
         return ApiResponse.ok(configGroups.update(id, command));
     }
 
     @DeleteMapping("/config-groups/{id}")
     public ApiResponse<Void> delete(@PathVariable String id) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.AI_WRITE);
         configGroups.delete(id);
         return ApiResponse.ok(null);
     }
 
     @PostMapping("/config-groups/{id}/enable")
     public ApiResponse<AiConfigGroupService.AiGroupView> enable(@PathVariable String id) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.AI_WRITE);
         return ApiResponse.ok(configGroups.enable(id));
     }
 
     @PostMapping("/config-groups/{id}/test")
     public ApiResponse<AiConfigGroupService.TestResult> test(@PathVariable String id) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.AI_WRITE);
         return ApiResponse.ok(configGroups.test(id));
     }
 
@@ -87,41 +87,41 @@ public class AiAdminController {
 
     @GetMapping("/tools")
     public ApiResponse<List<AgentToolRegistry.ToolView>> listTools() {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.TOOLS_READ);
         return ApiResponse.ok(toolRegistry.listTools());
     }
 
     @PutMapping("/tools/builtin/{name}/enabled")
     public ApiResponse<AgentToolRegistry.ToolView> setBuiltinEnabled(
             @PathVariable String name, @RequestBody EnableCommand command) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.TOOLS_WRITE);
         return ApiResponse.ok(toolRegistry.setBuiltinEnabled(name, command.enabled()));
     }
 
     @PutMapping("/tools/builtin/{name}/description")
     public ApiResponse<AgentToolRegistry.ToolView> updateBuiltinDescription(
             @PathVariable String name, @RequestBody DescriptionCommand command) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.TOOLS_WRITE);
         return ApiResponse.ok(toolRegistry.updateBuiltinDescription(name, command.description()));
     }
 
     @PostMapping("/tools/custom")
     public ApiResponse<AgentToolRegistry.ToolView> createCustom(
             @RequestBody AgentToolRegistry.CustomToolCommand command) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.TOOLS_WRITE);
         return ApiResponse.ok(toolRegistry.createCustom(command));
     }
 
     @PutMapping("/tools/custom/{id}")
     public ApiResponse<AgentToolRegistry.ToolView> updateCustom(
             @PathVariable String id, @RequestBody AgentToolRegistry.CustomToolCommand command) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.TOOLS_WRITE);
         return ApiResponse.ok(toolRegistry.updateCustom(id, command));
     }
 
     @DeleteMapping("/tools/custom/{id}")
     public ApiResponse<Void> deleteCustom(@PathVariable String id) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.TOOLS_WRITE);
         toolRegistry.deleteCustom(id);
         return ApiResponse.ok(null);
     }
@@ -129,13 +129,13 @@ public class AiAdminController {
     @PutMapping("/tools/custom/{id}/enabled")
     public ApiResponse<AgentToolRegistry.ToolView> setCustomEnabled(
             @PathVariable String id, @RequestBody EnableCommand command) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.TOOLS_WRITE);
         return ApiResponse.ok(toolRegistry.setCustomEnabled(id, command.enabled()));
     }
 
     @PostMapping("/tools/custom/{id}/test")
     public ApiResponse<CustomToolExecutor.TestOutcome> testCustom(@PathVariable String id) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.TOOLS_WRITE);
         return ApiResponse.ok(toolExecutor.test(toolRegistry.customById(id)));
     }
 }

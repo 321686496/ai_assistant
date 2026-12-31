@@ -31,19 +31,51 @@ public class QuestionAdminService {
     private static final int MAX_PAGE_SIZE = 100;
 
     private final QuestionRepository questionRepository;
+    private final QuestionCategories categories;
 
-    public QuestionAdminService(QuestionRepository questionRepository) {
+    public QuestionAdminService(QuestionRepository questionRepository, QuestionCategories categories) {
         this.questionRepository = questionRepository;
+        this.categories = categories;
     }
 
     @Transactional
     public QuestionView create(String operatorId, QuestionCommand command) {
-        QuestionStatus status = parseStatus(command.status());
-        Question question = Question.create(UUID.randomUUID().toString(), operatorId,
-                command.title().trim(), command.content(),
+        Question question = newQuestion(operatorId, command, parseStatus(command.status()));
+        assignCategory(question, command.categoryId());
+        return QuestionView.from(questionRepository.save(question), true);
+    }
+
+    private Question newQuestion(String operatorId, QuestionCommand command, QuestionStatus status) {
+        return Question.create(UUID.randomUUID().toString(), operatorId, command.title().trim(), command.content(),
                 parseType(command.type()), command.category(), parseDifficulty(command.difficulty()),
                 command.tags(), command.referenceAnswer(), status);
-        return QuestionView.from(questionRepository.save(question), true);
+    }
+
+    public record BatchResult(int added, int skipped) {}
+
+    @Transactional
+    public BatchResult importDrafts(String operatorId, String categoryId, java.util.List<QuestionCommand> commands) {
+        var category = categories.lock(categoryId);
+        int added = 0;
+        for (QuestionCommand command : commands) {
+            if (questionRepository.existsByCategoryIdAndTitleIgnoreCase(categoryId, command.title().trim())) continue;
+            Question question = newQuestion(operatorId, command, QuestionStatus.DRAFT);
+            question.assignCategory(category.id(), category.name());
+            question.markAiAdopted();
+            questionRepository.save(question);
+            added++;
+        }
+        return new BatchResult(added, commands.size() - added);
+    }
+
+    private void assignCategory(Question question, String categoryId) {
+        if (categoryId == null) return;
+        if (categoryId.isBlank()) {
+            question.assignCategory(null, "");
+            return;
+        }
+        var node = categories.require(categoryId);
+        question.assignCategory(node.id(), node.name());
     }
 
     @Transactional
@@ -51,8 +83,9 @@ public class QuestionAdminService {
         Question question = requireQuestion(id);
         // 传入 null（未提供该字段）时实体保持原值，实现 PATCH 的"null = 不改"语义
         question.update(command.title(), command.content(), parseType(command.type()),
-                command.category(), parseDifficulty(command.difficulty()),
+                question.getCategoryId() == null ? command.category() : null, parseDifficulty(command.difficulty()),
                 command.tags(), command.referenceAnswer());
+        assignCategory(question, command.categoryId());
         return QuestionView.from(questionRepository.save(question), true);
     }
 
@@ -84,10 +117,20 @@ public class QuestionAdminService {
     @Transactional(readOnly = true)
     public QuestionPageView list(QuestionStatus status, QuestionType type, String category,
                                  String keyword, int page, int size) {
+        return list(status, type, category, keyword, page, size, null, null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public QuestionPageView list(QuestionStatus status, QuestionType type, String category,
+                                 String keyword, int page, int size, String categoryId,
+                                 Difficulty difficulty, com.aiinterview.v2.question.entity.QuestionSource source) {
         int safeSize = Math.min(Math.max(size <= 0 ? 20 : size, 1), MAX_PAGE_SIZE);
-        Page<Question> result = questionRepository.findAll(
-                QuestionSpecs.withFilters(status, type, category, keyword),
-                PageRequest.of(Math.max(page, 0), safeSize, Sort.by(Sort.Direction.DESC, "createdAt")));
+        boolean unclassified = "unclassified".equals(categoryId);
+        var categoryIds = categoryId == null || categoryId.isBlank() || unclassified ? null : categories.subtree(categoryId);
+        var filters = QuestionSpecs.withFilters(status, type, category, keyword, categoryIds, difficulty, source);
+        if (unclassified) filters = filters.and((root, query, cb) -> cb.isNull(root.get("categoryId")));
+        Page<Question> result = questionRepository.findAll(filters,
+                PageRequest.of(Math.max(page, 0), safeSize, Sort.by(Sort.Direction.DESC, "createdAt", "id")));
         return new QuestionPageView(
                 result.getContent().stream().map(q -> QuestionView.from(q, true)).toList(),
                 result.getTotalElements(), result.getNumber(), safeSize);

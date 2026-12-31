@@ -13,6 +13,18 @@
         reverse_proxy api-gateway:8080
     }
 
+    # 仅当原服务器运行路径版 Web 时转发该前缀，根路径服务保持不变。
+    @interviewGateway path /aiinterview/api/* /aiinterview/ws/*
+    handle @interviewGateway {
+        uri strip_prefix /aiinterview
+        reverse_proxy api-gateway:8080
+    }
+
+    @interviewPath path /aiinterview /aiinterview/*
+    handle @interviewPath {
+        reverse_proxy ai-interview-v2-web-path:3000
+    }
+
     # 其余请求交给 Next.js 前端
     handle {
         reverse_proxy web:3000

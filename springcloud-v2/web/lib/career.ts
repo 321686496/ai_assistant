@@ -3,7 +3,7 @@
  * 消费合同：career-service 计划一 Produces 第 4 节；AI 产出 JSON 计划二 Produces §2.1–§2.5；
  * question-service 计划三 Produces 第 4/6 节。AI 字段一律宽容解析（缺失/类型不符 → 空值，不抛错）。
  */
-import { asArray, asRecord, toEpochSeconds } from "./api";
+import { asArray, asRecord, post, toEpochSeconds } from "./api";
 
 // ---------- 通用工具 ----------
 
@@ -102,6 +102,24 @@ export function isAppStatus(value: unknown): value is ApplicationStatus {
 export interface CompanyView {
   id: string; name: string; industry: string; size: string; website: string; notes: string;
   global: boolean; createdAt: number;
+}
+
+export function normalizeCompanyName(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+// 公共公司用作模板；职位和申请仍然关联用户自己的公司记录。
+export async function ensurePersonalCompany(name: string, match?: CompanyView): Promise<CompanyView> {
+  if (match && !match.global) return match;
+  const raw = await post<unknown>("/career/companies", {
+    name: match?.name || name.trim(),
+    industry: match?.industry || undefined,
+    size: match?.size || undefined,
+    website: match?.website || undefined,
+  });
+  const [company] = normalizeCompanies([raw]);
+  if (!company?.id) throw new Error("公司未保存，请重试");
+  return company;
 }
 
 export interface PositionAnalysis {
@@ -404,6 +422,7 @@ export function normalizeOnboardingPlan(raw: unknown): OnboardingPlanView | null
 export type QuestionType = "CONCEPT" | "CODING" | "SYSTEM_DESIGN" | "PROJECT" | "BEHAVIOR";
 export type Difficulty = "EASY" | "MEDIUM" | "HARD";
 export type SelfRating = "MASTERED" | "FUZZY" | "FAILED";
+export type GradingMode = "IMMEDIATE" | "AFTER_FINISH";
 export type PracticeSource = "BANK_RECOMMEND" | "AI_GENERATED" | "MANUAL";
 
 export const QUESTION_TYPES: QuestionType[] = ["CONCEPT", "CODING", "SYSTEM_DESIGN", "PROJECT", "BEHAVIOR"];
@@ -436,11 +455,11 @@ export interface PracticeRecordView {
   generatedQuestion: { title: string; content: string; type: string; difficulty: string; tags: string[]; referenceAnswer: string | null } | null;
   title: string; content: string; type: string; difficulty: string; tags: string[];
   referenceAnswer: string | null; userAnswer: string; selfRating: SelfRating | null;
-  aiFeedback: AiFeedback | null; answered: boolean; answeredAt: number; adopted: boolean;
+  aiFeedback: AiFeedback | null; answered: boolean; answeredAt: number; adopted: boolean; gradingStatus: string;
 }
 
 export interface PracticeSessionView {
-  id: string; source: PracticeSource; status: string;
+  id: string; source: PracticeSource; status: string; gradingMode: GradingMode;
   context: Record<string, unknown> | null; createdAt: number; finishedAt: number | null;
   records: PracticeRecordView[] | null;
 }
@@ -506,6 +525,7 @@ export function normalizePracticeRecord(raw: unknown): PracticeRecordView {
     userAnswer: strOf(r.userAnswer), selfRating: rating === "MASTERED" || rating === "FUZZY" || rating === "FAILED" ? rating : null,
     aiFeedback: parseAiFeedback(r.aiFeedback), answered: boolOf(r.answered),
     answeredAt: epochOf(r.answeredAt), adopted: boolOf(r.adopted),
+    gradingStatus: strOf(r.gradingStatus, r.aiFeedback ? "GRADED" : r.answered ? "NOT_GRADED" : "UNANSWERED"),
   };
 }
 
@@ -520,6 +540,7 @@ export function normalizePracticeSession(raw: unknown): PracticeSessionView {
     id: strOf(r.id),
     source: source === "AI_GENERATED" || source === "MANUAL" ? source : "BANK_RECOMMEND",
     status: strOf(r.status, "ONGOING"),
+    gradingMode: r.gradingMode === "AFTER_FINISH" ? "AFTER_FINISH" : "IMMEDIATE",
     context: r.context && typeof r.context === "object" ? asRecord(r.context) : null,
     createdAt: epochOf(r.createdAt), finishedAt: toEpochSeconds(r.finishedAt),
     records: r.records === null || r.records === undefined ? null : normalizePracticeRecords(r.records),

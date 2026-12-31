@@ -36,6 +36,10 @@ public class PracticeSession {
     @Column(nullable = false, length = 16)
     private PracticeSource source = PracticeSource.BANK_RECOMMEND;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "grading_mode", nullable = false, length = 16)
+    private GradingMode gradingMode = GradingMode.IMMEDIATE;
+
     @Column(name = "context_json", columnDefinition = "text")
     private String contextJson;
 
@@ -61,7 +65,13 @@ public class PracticeSession {
 
     public static PracticeSession create(String id, String userId, PracticeSource source,
                                          String contextJson, List<String> questionIds) {
+        return create(id, userId, source, contextJson, questionIds, GradingMode.IMMEDIATE);
+    }
+
+    public static PracticeSession create(String id, String userId, PracticeSource source,
+                                         String contextJson, List<String> questionIds, GradingMode gradingMode) {
         PracticeSession session = new PracticeSession();
+        session.gradingMode = GradingMode.orDefault(gradingMode);
         session.id = id;
         session.userId = userId;
         session.source = source == null ? PracticeSource.BANK_RECOMMEND : source;
@@ -115,6 +125,10 @@ public class PracticeSession {
 
     public PracticeSource getSource() {
         return source;
+    }
+
+    public GradingMode getGradingMode() {
+        return gradingMode;
     }
 
     public String getContextJson() {

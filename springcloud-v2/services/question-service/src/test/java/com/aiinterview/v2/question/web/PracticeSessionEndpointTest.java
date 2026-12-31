@@ -55,14 +55,16 @@ class PracticeSessionEndpointTest {
                         java.time.Instant.now(), null,
                         List.of(new PracticeRecordView("r-1", "s-1", "q-1",
                                 null, "题目", "内容", "CODING", "MEDIUM", List.of("Java"), null,
-                                "", null, null, false, null, false))));
+                                "", null, null, false, null, false, "UNANSWERED")), "AFTER_FINISH"));
 
         mockMvc.perform(post("/api/v2/questions/practice-sessions")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"source\":\"BANK_RECOMMEND\",\"size\":5}"))
+                        .content("{\"source\":\"BANK_RECOMMEND\",\"size\":5,\"gradingMode\":\"AFTER_FINISH\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.id").value("s-1"))
                 .andExpect(jsonPath("$.data.status").value("ONGOING"))
+                .andExpect(jsonPath("$.data.gradingMode").value("AFTER_FINISH"))
+                .andExpect(jsonPath("$.data.records[0].gradingStatus").value("UNANSWERED"))
                 .andExpect(jsonPath("$.data.records[0].questionId").value("q-1"))
                 .andExpect(jsonPath("$.data.records[0].referenceAnswer").value(org.hamcrest.Matchers.nullValue()));
     }

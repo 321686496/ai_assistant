@@ -34,26 +34,26 @@ public class GlobalDocController {
 
     @GetMapping("/documents")
     public ApiResponse<List<DocumentView>> list() {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.KNOWLEDGE_READ);
         return ApiResponse.ok(knowledgeService.listGlobal());
     }
 
     @PostMapping("/documents")
     public ApiResponse<DocumentView> upload(@RequestParam("file") MultipartFile file) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.KNOWLEDGE_WRITE);
         return ApiResponse.ok(knowledgeService.uploadGlobal(file));
     }
 
     @DeleteMapping("/documents/{id}")
     public ApiResponse<Void> delete(@PathVariable String id) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.KNOWLEDGE_WRITE);
         knowledgeService.deleteGlobal(id);
         return ApiResponse.ok(null);
     }
 
     @PostMapping("/documents/{id}/reindex")
     public ApiResponse<Map<String, Object>> reindex(@PathVariable String id) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.KNOWLEDGE_WRITE);
         KnowledgeDocument doc = knowledgeService.findGlobal(id);
         knowledgeService.reindexOne(doc.getId());
         return ApiResponse.ok(Map.of("reindexed", 1));

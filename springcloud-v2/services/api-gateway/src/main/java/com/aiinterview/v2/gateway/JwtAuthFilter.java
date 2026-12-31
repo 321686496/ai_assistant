@@ -41,10 +41,12 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
 
     private final JwtService jwtService;
     private final GatewaySignature gatewaySignature;
+    private final AdminAccessClient adminAccess;
 
-    public JwtAuthFilter(JwtService jwtService, GatewaySignature gatewaySignature) {
+    public JwtAuthFilter(JwtService jwtService, GatewaySignature gatewaySignature, AdminAccessClient adminAccess) {
         this.jwtService = jwtService;
         this.gatewaySignature = gatewaySignature;
+        this.adminAccess = adminAccess;
     }
 
     @Override
@@ -69,17 +71,35 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
             return reject(exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", e.getMessage());
         }
 
-        String role = claims.role() == null || claims.role().isBlank() ? "USER" : claims.role();
-        if (request.getPath().value().startsWith("/api/v2/admin") && !"ADMIN".equalsIgnoreCase(role)) {
-            return reject(exchange, HttpStatus.FORBIDDEN, "FORBIDDEN", "需要管理员权限");
+        if (!requiresAdminAccess(request)) {
+            return forward(exchange, chain, claims.userId(), "USER", "");
         }
+        return adminAccess.resolve(claims.userId())
+                .map(java.util.Optional::of)
+                .onErrorReturn(java.util.Optional.empty())
+                .defaultIfEmpty(java.util.Optional.empty())
+                .flatMap(result -> {
+                    if (result.isEmpty()) return reject(exchange, HttpStatus.SERVICE_UNAVAILABLE,
+                            "ADMIN_ACCESS_UNAVAILABLE", "后台权限服务暂时不可用，请稍后重试");
+                    var access = result.get();
+                    if (!access.superAdmin() && access.permissions().isEmpty()) {
+                        return reject(exchange, HttpStatus.FORBIDDEN, "FORBIDDEN", "没有后台访问权限");
+                    }
+                    String role = access.superAdmin() ? "ADMIN" : "USER";
+                    String permissions = access.superAdmin() ? "" : String.join(",", access.permissions());
+                    return forward(exchange, chain, claims.userId(), role, permissions);
+                });
+    }
 
+    private Mono<Void> forward(ServerWebExchange exchange, GatewayFilterChain chain,
+                               String userId, String role, String permissions) {
         long timestamp = Instant.now().getEpochSecond();
-        String signature = gatewaySignature.sign(claims.userId(), role, timestamp);
+        String signature = gatewaySignature.sign(userId, role, timestamp, permissions);
         ServerHttpRequest authenticated = stripIdentity(exchange).getRequest().mutate()
                 .headers(headers -> {
-                    headers.set(SecurityHeaders.USER_ID, claims.userId());
+                    headers.set(SecurityHeaders.USER_ID, userId);
                     headers.set(SecurityHeaders.USER_ROLE, role);
+                    if (!permissions.isEmpty()) headers.set(SecurityHeaders.USER_PERMISSIONS, permissions);
                     headers.set(SecurityHeaders.USER_TIMESTAMP, Long.toString(timestamp));
                     headers.set(SecurityHeaders.USER_SIGNATURE, signature);
                 })
@@ -94,9 +114,38 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
                     headers.remove(SecurityHeaders.USER_ROLE);
                     headers.remove(SecurityHeaders.USER_TIMESTAMP);
                     headers.remove(SecurityHeaders.USER_SIGNATURE);
+                    headers.remove(SecurityHeaders.USER_PERMISSIONS);
+                    headers.remove(SecurityHeaders.INTERNAL_TOKEN);
                 })
                 .build();
         return exchange.mutate().request(cleaned).build();
+    }
+
+    private static final List<org.springframework.web.util.pattern.PathPattern> ADMIN_PATHS = patterns(
+            "/api/v2/admin/**", "/api/v2/ai/config-groups/**", "/api/v2/ai/tools/**", "/api/v2/knowledge/admin/**");
+    private static final List<org.springframework.web.util.pattern.PathPattern> USER_QUESTION_PATHS = patterns(
+            "/api/v2/questions/recommend", "/api/v2/questions/ai-generate", "/api/v2/questions/practice-sessions/**",
+            "/api/v2/questions/practice-records/**", "/api/v2/questions/practice/**");
+    private static final org.springframework.web.util.pattern.PathPattern SELF_ACCESS = pattern("/api/v2/admin/rbac/me");
+    private static final org.springframework.web.util.pattern.PathPattern WIKI = pattern("/api/v2/knowledge/wiki/**");
+    private static final org.springframework.web.util.pattern.PathPattern WIKI_SEARCH = pattern("/api/v2/knowledge/wiki/search");
+    private static final org.springframework.web.util.pattern.PathPattern QUESTIONS = pattern("/api/v2/questions/**");
+
+    private static org.springframework.web.util.pattern.PathPattern pattern(String value) {
+        return org.springframework.web.util.pattern.PathPatternParser.defaultInstance.parse(value);
+    }
+
+    static boolean requiresAdminAccess(ServerHttpRequest request) {
+        var path = request.getPath().pathWithinApplication();
+        if (SELF_ACCESS.matches(path) && HttpMethod.GET.equals(request.getMethod())) return false;
+        if (ADMIN_PATHS.stream().anyMatch(pattern -> pattern.matches(path))) return true;
+        if (WIKI.matches(path) && !HttpMethod.GET.equals(request.getMethod()) && !HttpMethod.HEAD.equals(request.getMethod())
+                && !(WIKI_SEARCH.matches(path) && HttpMethod.POST.equals(request.getMethod()))) return true;
+        return QUESTIONS.matches(path) && USER_QUESTION_PATHS.stream().noneMatch(pattern -> pattern.matches(path));
+    }
+
+    private static List<org.springframework.web.util.pattern.PathPattern> patterns(String... values) {
+        return java.util.Arrays.stream(values).map(org.springframework.web.util.pattern.PathPatternParser.defaultInstance::parse).toList();
     }
 
     private boolean isPublic(String path) {

@@ -10,6 +10,8 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 public interface UserProfileRepository extends JpaRepository<UserProfile, String> {
@@ -23,6 +25,13 @@ public interface UserProfileRepository extends JpaRepository<UserProfile, String
     Page<UserProfile> search(@Param("keyword") String keyword, Pageable pageable);
 
     long countByActiveTrue();
+
+    @Query(value = """
+            select cast(cast(timezone('Asia/Shanghai', created_at) as date) as text), count(*)
+            from account.user_profile where created_at >= :start and created_at < :end
+            group by 1
+            """, nativeQuery = true)
+    List<Object[]> dailyRegistrations(@Param("start") Instant start, @Param("end") Instant end);
 
     /**
      * 数据库层原子 upsert，避免并发注册/首次访问时产生主键冲突。

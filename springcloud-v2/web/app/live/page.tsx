@@ -79,19 +79,32 @@ function LiveContent() {
     return () => {
       // 离开页面即断开（音频已由服务端落盘）
       wsRef.current?.stop();
+      wsRef.current = null;
       recRef.current?.stop();
+      recRef.current = null;
     };
   }, []);
 
   async function start() {
+    if (starting) return;
     setStarting(true);
+    liveStore.patch({ error: null, limitMessage: null });
+    const ws = new InterviewWS();
+    wsRef.current = ws;
+    let sessionReady = false;
     try {
-      const ws = new InterviewWS();
-      wsRef.current = ws;
-      const resuming = Boolean(ws.interviewId);
-      // 连接建立后，仅在全新面试时发送 start；恢复会话由 WS 内部发送 attach
+      // 先确认麦克风和录音组件可用，避免权限失败时创建会话并开始计时。
+      const rec = await createRecorder((pcm) => {
+        if (sessionReady && wsRef.current === ws) ws.sendAudio(pcm);
+      });
+      if (wsRef.current !== ws) {
+        await rec.stop();
+        return;
+      }
+      recRef.current = rec;
+      // 连接建立后，仅在没有会话时发送 start；已有会话由 WS 内部发送 attach。
       ws.onOpen = () => {
-        if (resuming) return;
+        if (wsRef.current !== ws || ws.interviewId) return;
         const ts = new Date().toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
         ws.send({
           type: "start",
@@ -101,27 +114,34 @@ function LiveContent() {
           round_id: linked.roundId || undefined,
         });
       };
-      ws.connect();
-      if (!resuming) {
-        await new Promise<void>((resolve, reject) => {
-          const timer = window.setTimeout(() => reject(new Error("连接超时")), 8000);
-          ws.onDown = (msg) => {
-            if (msg.type === "session_started") {
-              window.clearTimeout(timer);
-              resolve();
-            }
-            if (msg.type === "error") {
-              window.clearTimeout(timer);
-              reject(new Error((msg.message as string) || "连接失败"));
-            }
-          };
-        });
-      }
-      const rec = await createRecorder((pcm) => ws.sendAudio(pcm));
-      recRef.current = rec;
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => reject(new Error("连接超时")), 8000);
+        ws.onDown = (msg) => {
+          if (msg.type !== "session_started" && msg.type !== "error") return;
+          window.clearTimeout(timer);
+          ws.onDown = () => {};
+          if (msg.type === "session_started") {
+            sessionReady = true;
+            resolve();
+          } else {
+            reject(new Error((msg.message as string) || "连接失败"));
+          }
+        };
+        try {
+          ws.connect();
+        } catch (e) {
+          window.clearTimeout(timer);
+          reject(e);
+        }
+      });
     } catch (e) {
+      if (wsRef.current !== ws) return;
+      ws.dispose();
+      wsRef.current = null;
+      void recRef.current?.stop();
+      recRef.current = null;
+      liveStore.patch({ status: "idle" });
       showToast((e as Error).message, true);
-      wsRef.current?.stop();
     } finally {
       setStarting(false);
     }

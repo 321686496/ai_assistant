@@ -1,5 +1,6 @@
 package com.aiinterview.v2.common.web;
 
+import com.aiinterview.v2.common.security.AdminPermission;
 import com.aiinterview.v2.common.security.GatewaySignature;
 import com.aiinterview.v2.common.security.SecurityHeaders;
 import com.aiinterview.v2.common.security.UserContext;
@@ -48,6 +49,7 @@ public class IdentityFilter extends OncePerRequestFilter implements Ordered {
         String role = request.getHeader(SecurityHeaders.USER_ROLE);
         String timestampHeader = request.getHeader(SecurityHeaders.USER_TIMESTAMP);
         String signature = request.getHeader(SecurityHeaders.USER_SIGNATURE);
+        String permissions = java.util.Objects.toString(request.getHeader(SecurityHeaders.USER_PERMISSIONS), "");
         long timestamp;
         try {
             timestamp = Long.parseLong(timestampHeader);
@@ -55,12 +57,16 @@ public class IdentityFilter extends OncePerRequestFilter implements Ordered {
             reject(response);
             return;
         }
-        if (!gatewaySignature.verify(userId, role, timestamp, signature)) {
+        if (!gatewaySignature.verify(userId, role, timestamp, permissions, signature)) {
             reject(response);
             return;
         }
+        var verifiedPermissions = java.util.EnumSet.noneOf(AdminPermission.class);
+        for (String code : permissions.split(",")) {
+            AdminPermission.fromCode(code).ifPresent(verifiedPermissions::add);
+        }
         try {
-            UserContext.set(new UserContext.CurrentUser(userId, role));
+            UserContext.set(new UserContext.CurrentUser(userId, role, verifiedPermissions));
             chain.doFilter(request, response);
         } finally {
             UserContext.clear();

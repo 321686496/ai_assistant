@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -26,7 +25,28 @@ public interface QuestionAdminClient {
                                @RequestParam("category") String category,
                                @RequestParam("keyword") String keyword,
                                @RequestParam("page") int page,
-                               @RequestParam("size") int size);
+                               @RequestParam("size") int size,
+                               @RequestParam("categoryId") String categoryId,
+                               @RequestParam("difficulty") String difficulty,
+                               @RequestParam("source") String source);
+
+    @GetMapping("/categories")
+    ApiResponse<JsonNode> categories();
+
+    @PostMapping("/categories")
+    ApiResponse<JsonNode> createCategory(@RequestBody JsonNode body);
+
+    @PostMapping("/categories/{id}/rename")
+    ApiResponse<JsonNode> renameCategory(@PathVariable("id") String id, @RequestBody JsonNode body);
+
+    @DeleteMapping("/categories/{id}")
+    ApiResponse<JsonNode> deleteCategory(@PathVariable("id") String id);
+
+    @PostMapping("/ai-preview")
+    ApiResponse<JsonNode> preview(@RequestParam("operatorId") String operatorId, @RequestBody JsonNode body);
+
+    @PostMapping("/ai-import")
+    ApiResponse<JsonNode> importDrafts(@RequestParam("operatorId") String operatorId, @RequestBody JsonNode body);
 
     @PostMapping
     ApiResponse<JsonNode> create(@RequestBody JsonNode body);
@@ -34,7 +54,7 @@ public interface QuestionAdminClient {
     @GetMapping("/{id}")
     ApiResponse<JsonNode> get(@PathVariable("id") String id);
 
-    @PatchMapping("/{id}")
+    @PostMapping("/{id}/update")
     ApiResponse<JsonNode> update(@PathVariable("id") String id, @RequestBody JsonNode body);
 
     @DeleteMapping("/{id}")

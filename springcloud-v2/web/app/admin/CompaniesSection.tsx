@@ -12,7 +12,7 @@ import { showToast } from "../components/Toast";
 
 const emptyForm = { name: "", industry: "", size: "", website: "", notes: "" };
 
-function CompaniesSection() {
+function CompaniesSection({ canWrite }: { canWrite: boolean }) {
   const [rows, setRows] = useState<CompanyView[] | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [busy, setBusy] = useState(false);
@@ -73,7 +73,7 @@ function CompaniesSection() {
           <tbody>
             {rows === null && <tr><td colSpan={7} className="hint" style={{ textAlign: "center" }}>正在加载…</td></tr>}
             {rows !== null && rows.length === 0 && (
-              <tr><td colSpan={7} className="hint" style={{ textAlign: "center" }}>暂无公共公司，可在下方添加</td></tr>
+              <tr><td colSpan={7} className="hint" style={{ textAlign: "center" }}>暂无公共公司{canWrite && "，可在下方添加"}</td></tr>
             )}
             {(rows ?? []).map((company) => (
               <tr key={company.id}>
@@ -84,7 +84,7 @@ function CompaniesSection() {
                 <td className="wrap">{company.notes || "—"}</td>
                 <td className="hint">{isoTime(company.createdAt)}</td>
                 <td>
-                  <button className="danger btn-sm" onClick={() => remove(company)}>删除</button>
+                  {canWrite ? <button className="danger btn-sm" onClick={() => remove(company)}>删除</button> : <span className="hint">只读</span>}
                 </td>
               </tr>
             ))}
@@ -92,7 +92,7 @@ function CompaniesSection() {
         </table>
       </div>
 
-      <div className="card" style={{ marginTop: 12, padding: 16 }}>
+      {canWrite && <div className="card" style={{ marginTop: 12, padding: 16 }}>
         <div className="section-title" style={{ marginTop: 0 }}>添加公共公司</div>
         <div className="form-grid">
           <div>
@@ -119,7 +119,7 @@ function CompaniesSection() {
         <div style={{ marginTop: 12 }}>
           <button onClick={create} disabled={busy}>{busy ? "添加中…" : "添加公共公司"}</button>
         </div>
-      </div>
+      </div>}
     </>
   );
 }

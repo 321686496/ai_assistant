@@ -1,0 +1,44 @@
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(170px, 215px) minmax(0, 1fr);
+  gap: 18px;
+  margin-top: 18px;
+}
+.sidebar { border: 1px solid var(--border); padding: 12px; border-radius: 10px; background: var(--bg-card); align-self: start; }
+.sidebar header, .resultsHeader { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sidebar header { justify-content: space-between; }
+.sidebar h3, .resultsHeader h3, .modalHeader h3 { margin: 0; }
+.sidebar nav { display: grid; gap: 3px; max-height: 55vh; overflow: auto; margin-top: 12px; }
+.sidebar nav button { display: block; text-align: start; border-color: transparent; overflow-wrap: anywhere; }
+.sidebar nav button[aria-pressed="true"] { background: var(--bg-hover); border-color: var(--border-strong); font-weight: 700; }
+.categoryActions { display: flex; gap: 5px; flex-wrap: wrap; border-top: 1px solid var(--border); margin-top: 12px; padding-top: 10px; }
+.results { min-width: 0; }
+.resultsHeader { overflow-wrap: anywhere; }
+.topActions, .actions, .filterActions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.topActions { justify-content: flex-end; margin: 8px 0 12px; }
+.filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; padding: 12px; border: 1px solid var(--border); border-radius: 10px; margin-bottom: 12px; }
+.filters label { flex: 1 1 90px; min-width: 0; }
+.filters label:first-child { flex-basis: 165px; }
+.filters input, .filters select { width: 100%; }
+.filterActions { align-self: end; }
+.tableScroll { overflow-x: auto; }
+.tableScroll table { min-width: 685px; }
+.tableScroll td { overflow-wrap: anywhere; }
+.empty { text-align: center; padding: 28px 12px; color: var(--text-dim); }
+.dialog { inset: 0; margin: auto; width: min(720px, calc(100% - 28px)); max-height: min(85dvh, 850px); padding: 0; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg-card); color: var(--text); box-shadow: 0 15px 45px rgb(0 0 0 / 24%); }
+.dialog::backdrop { background: rgb(0 0 0 / 48%); }
+.modalHeader { position: sticky; top: 0; z-index: 1; background: var(--bg-card); display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+.modalBody { padding: 16px 18px; }
+.modalBody fieldset { border: 0; margin: 0; min-width: 0; padding: 0; }
+.modalBody select, .modalBody textarea { width: 100%; }
+.actions { justify-content: flex-end; margin-top: 14px; }
+.wide { grid-column: 1 / -1; }
+.preview { border-top: 1px solid var(--border); padding: 10px 0; }
+.preview summary { cursor: pointer; overflow-wrap: anywhere; }
+.preview details fieldset { margin-top: 12px; }
+.preview .check { float: right; display: flex; align-items: center; gap: 5px; margin-left: 10px; }
+.preview .check input { width: auto; }
+@media (max-width: 850px) {
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+  .sidebar nav { max-height: 190px; }
+}

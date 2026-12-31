@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
+import { useAdminAccess } from "@/lib/admin-access";
 import { Logo } from "./Logo";
 import { ThemeToggle } from "./Providers";
 
@@ -32,6 +33,7 @@ const ADMIN = { href: "/admin", label: "管理后台", icon: "M12 3 3 7v5c0 4 4 
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const { user, token, ready, logout } = useAuth();
+  const { access } = useAdminAccess(token);
   const pathname = usePathname();
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -76,7 +78,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 {item.label}
               </Link>
             ))}
-            {user?.is_admin && (
+            {!!access?.permissions.length && (
               <Link href={ADMIN.href} aria-current={current === ADMIN.href ? "page" : undefined} onClick={() => setMenuOpen(false)}>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ADMIN.icon} /></svg>
                 {ADMIN.label}

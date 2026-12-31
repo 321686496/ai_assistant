@@ -49,6 +49,37 @@ class IdentityFilterTest {
     }
 
     @Test
+    void propagatesOnlySignedDelegatedPermissionsAndClearsContext() throws Exception {
+        var request = delegatedRequest("questions.read", "questions.read");
+        var response = new MockHttpServletResponse();
+        filter.doFilter(request, response, (req, res) -> {
+            assertThat(UserContext.get().has(com.aiinterview.v2.common.security.AdminPermission.QUESTIONS_READ)).isTrue();
+            assertThat(UserContext.get().has(com.aiinterview.v2.common.security.AdminPermission.QUESTIONS_WRITE)).isFalse();
+        });
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(UserContext.get()).isNull();
+    }
+
+    @Test
+    void rejectsModifiedPermissions() throws Exception {
+        var response = new MockHttpServletResponse();
+        filter.doFilter(delegatedRequest("questions.read", "questions.write"), response, new MockFilterChain());
+        assertThat(response.getStatus()).isEqualTo(401);
+        assertThat(UserContext.get()).isNull();
+    }
+
+    private MockHttpServletRequest delegatedRequest(String signed, String sent) {
+        long timestamp = Instant.now().getEpochSecond();
+        var request = new MockHttpServletRequest("GET", "/api/v2/admin/questions");
+        request.addHeader(SecurityHeaders.USER_ID, "reader");
+        request.addHeader(SecurityHeaders.USER_ROLE, "USER");
+        request.addHeader(SecurityHeaders.USER_TIMESTAMP, Long.toString(timestamp));
+        request.addHeader(SecurityHeaders.USER_PERMISSIONS, sent);
+        request.addHeader(SecurityHeaders.USER_SIGNATURE, signature.sign("reader", "USER", timestamp, signed));
+        return request;
+    }
+
+    @Test
     void rejectsExpiredSignature() throws Exception {
         long oldTimestamp = Instant.now().minus(Duration.ofMinutes(10)).getEpochSecond();
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v2/users/me");

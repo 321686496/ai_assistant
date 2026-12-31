@@ -62,6 +62,12 @@ public class QuotaService {
         return ProfileView.of(require(request.userId()));
     }
 
+    @Transactional(readOnly = true)
+    public Map<String, Boolean> accountStatuses(List<String> ids) {
+        return profiles.findAllById(ids).stream().collect(java.util.stream.Collectors.toMap(
+                UserProfile::getId, UserProfile::isActive));
+    }
+
     @Transactional
     public ProfileView profile(String userId) {
         return ProfileView.of(loadOrCreate(userId));
@@ -245,6 +251,13 @@ public class QuotaService {
                 "activeUsers", profiles.countByActiveTrue(),
                 "debitedMinutes", usageLogs.sumDebitedMinutes(),
                 "debitedCredits", usageLogs.sumDebitedCredits());
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Long> dailyRegistrations(Instant start, Instant end) {
+        Map<String, Long> result = new LinkedHashMap<>();
+        profiles.dailyRegistrations(start, end).forEach(row -> result.put((String) row[0], ((Number) row[1]).longValue()));
+        return result;
     }
 
     private UserProfile require(String userId) {

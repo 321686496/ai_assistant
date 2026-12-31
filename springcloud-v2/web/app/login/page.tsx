@@ -25,7 +25,8 @@ export default function LoginPage() {
       const auth = normalizeAuth(raw);
       if (!auth.token) throw new Error("登录响应缺少 token");
       setAuth(auth.token, auth.user);
-      router.push("/home");
+      const next = new URLSearchParams(window.location.search).get("next");
+      router.push(next === "billing" ? "/billing" : "/home");
     } catch (e) {
       setErr((e as Error).message);
     } finally {

@@ -118,13 +118,14 @@ public class AiGenerateService {
             context.set("types", mapper.valueToTree(types));
         }
         PracticeSession session = PracticeSession.create(UUID.randomUUID().toString(), userId,
-                PracticeSource.AI_GENERATED, context.toString(), List.of());
+                PracticeSource.AI_GENERATED, context.toString(), List.of(), command.gradingMode());
         sessionRepository.save(session);
         List<PracticeRecord> records = new ArrayList<>();
         List<PracticeRecordView> views = new ArrayList<>();
         for (String questionJson : questionJsons) {
             PracticeRecord record = PracticeRecord.forGeneratedQuestion(UUID.randomUUID().toString(),
                     session.getId(), questionJson);
+            record.setQuestionOrder(records.size());
             records.add(record);
             views.add(PracticeRecordView.of(record, null, mapper));
         }

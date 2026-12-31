@@ -11,6 +11,7 @@ import org.springframework.cloud.openfeign.EnableFeignClients;
  */
 @SpringBootApplication
 @EnableDiscoveryClient
+@org.springframework.scheduling.annotation.EnableScheduling
 @EnableFeignClients(basePackages = {"com.aiinterview.v2.question", "com.aiinterview.v2.common.feign"})
 public class QuestionServiceApplication {
 

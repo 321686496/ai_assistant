@@ -1,5 +1,6 @@
 package com.aiinterview.v2.question.dto;
 
+import com.aiinterview.v2.question.entity.GradingMode;
 import java.util.List;
 
 /**
@@ -7,5 +8,9 @@ import java.util.List;
  * AI_GENERATED 禁止从此端点创建（走 /questions/ai-generate）。
  */
 public record PracticeSessionCreateCommand(String source, String positionId, String resumeId,
-                                           List<String> questionIds, Integer size) {
+                                           List<String> questionIds, Integer size, GradingMode gradingMode) {
+    public PracticeSessionCreateCommand(String source, String positionId, String resumeId,
+                                        List<String> questionIds, Integer size) {
+        this(source, positionId, resumeId, questionIds, size, null);
+    }
 }

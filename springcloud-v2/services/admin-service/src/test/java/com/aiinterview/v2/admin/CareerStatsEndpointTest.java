@@ -37,7 +37,7 @@ class CareerStatsEndpointTest {
                 mock(AdminOverviewService.class),
                 mock(SystemConfigService.class),
                 careerAdminClient,
-                mock(QuestionAdminClient.class));
+                mock(QuestionAdminClient.class), mock(com.aiinterview.v2.admin.service.AdminAccessService.class));
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
@@ -66,6 +66,8 @@ class CareerStatsEndpointTest {
         UserContext.set(new UserContext.CurrentUser("u-1", "USER"));
 
         mockMvc.perform(get("/api/v2/admin/career/stats"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v2/admin/statistics/trends"))
                 .andExpect(status().isForbidden());
     }
 

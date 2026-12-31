@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -24,6 +25,14 @@ public interface OrderRepository extends JpaRepository<Order, String> {
     List<Order> findAllByOrderByCreatedAtDesc();
 
     long countByStatus(String status);
+
+    @Query(value = """
+            select cast(cast(timezone('Asia/Shanghai', paid_at) as date) as text), count(*), sum(amount_cents)
+            from payment.orders where status = :status and paid_at >= :start and paid_at < :end
+            group by 1
+            """, nativeQuery = true)
+    List<Object[]> dailyPayments(@Param("status") String status, @Param("start") Instant start,
+                                 @Param("end") Instant end);
 
     @Query("select coalesce(sum(o.amountCents), 0) from Order o where o.status = :status")
     long sumAmountCentsByStatus(@Param("status") String status);

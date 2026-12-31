@@ -1,14 +1,29 @@
 package com.aiinterview.v2.common.security;
 
+import com.aiinterview.v2.common.error.BusinessException;
+
+import java.util.Set;
+
 /**
  * 当前请求的用户身份，由 IdentityFilter 写入、请求结束后清理。
  */
 public final class UserContext {
 
-    public record CurrentUser(String userId, String role) {
+    public record CurrentUser(String userId, String role, Set<AdminPermission> permissions) {
+        public CurrentUser(String userId, String role) {
+            this(userId, role, Set.of());
+        }
+
+        public CurrentUser {
+            permissions = Set.copyOf(permissions);
+        }
 
         public boolean isAdmin() {
             return "ADMIN".equalsIgnoreCase(role);
+        }
+
+        public boolean has(AdminPermission permission) {
+            return isAdmin() || (permission.assignable() && permissions.contains(permission));
         }
     }
 
@@ -36,6 +51,13 @@ public final class UserContext {
             throw com.aiinterview.v2.common.error.BusinessException.unauthorized("请先登录");
         }
         return user.userId();
+    }
+
+    public static void requirePermission(AdminPermission permission) {
+        requireUserId();
+        if (!HOLDER.get().has(permission)) {
+            throw BusinessException.forbidden("没有执行此操作所需的后台权限");
+        }
     }
 
     public static void requireAdmin() {

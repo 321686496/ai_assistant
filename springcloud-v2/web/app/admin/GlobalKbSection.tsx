@@ -27,7 +27,7 @@ const STATUS_TEXT: Record<string, string> = {
   PROCESSING: "解析中", INDEXING: "索引中", READY: "就绪", FAILED: "失败",
 };
 
-export default function GlobalKbSection() {
+export default function GlobalKbSection({ canWrite }: { canWrite: boolean }) {
   const [docs, setDocs] = useState<GlobalDoc[]>([]);
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -88,7 +88,7 @@ export default function GlobalKbSection() {
   return (
     <>
       <div className="section-title">全局知识库</div>
-      <div className="card" style={{ marginTop: 12 }}>
+      {canWrite && <div className="card" style={{ marginTop: 12 }}>
         <div className="hint" style={{ marginBottom: 12 }}>
           上传行业专业知识、面试官专业度资料（txt/md/pdf/docx，≤20MB）。内容将向量入库，
           所有用户的面试助手检索与复盘都会参考；仅管理员可管理。
@@ -103,7 +103,7 @@ export default function GlobalKbSection() {
         <button className="btn-sm" disabled={uploading} onClick={() => fileRef.current?.click()}>
           {uploading ? "上传中…" : "上传文件"}
         </button>
-      </div>
+      </div>}
       {docs.map((doc) => (
         <div key={doc.id} className="card" style={{ marginTop: 12 }}>
           <div style={{ display: "flex", justifyContent: "space-between" }}>
@@ -115,9 +115,9 @@ export default function GlobalKbSection() {
           <div className="hint" style={{ marginTop: 6 }}>
             {fmtSize(doc.sizeBytes)} · {doc.chunkCount} 个分块 · {doc.error && <span style={{ color: "var(--red)" }}>{doc.error}</span>}
           </div>
-          <div style={{ marginTop: 10 }}>
+          {canWrite && <div style={{ marginTop: 10 }}>
             <button className="btn-sm" onClick={() => remove(doc)}>删除</button>
-          </div>
+          </div>}
         </div>
       ))}
       {docs.length === 0 && <div className="hint" style={{ marginTop: 12 }}>暂无全局文档</div>}

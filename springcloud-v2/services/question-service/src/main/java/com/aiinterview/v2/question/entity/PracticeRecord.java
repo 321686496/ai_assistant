@@ -44,6 +44,18 @@ public class PracticeRecord {
     @Column(name = "answered_at")
     private Instant answeredAt;
 
+    @Column(name = "grading_status", length = 16)
+    private String gradingStatus;
+
+    @Column(name = "grading_lease_until")
+    private Instant gradingLeaseUntil;
+
+    @Column(name = "question_order")
+    private Integer questionOrder;
+
+    @Column(name = "question_snapshot_json", columnDefinition = "text")
+    private String questionSnapshotJson;
+
     @Version
     @Column(nullable = false)
     private long version;
@@ -124,6 +136,35 @@ public class PracticeRecord {
 
     public String getAiFeedbackJson() {
         return aiFeedbackJson;
+    }
+
+    public void setQuestionOrder(int questionOrder) {
+        this.questionOrder = questionOrder;
+    }
+
+    public Integer getQuestionOrder() {
+        return questionOrder;
+    }
+
+    public void snapshotQuestion(String questionJson) {
+        this.questionSnapshotJson = questionJson;
+    }
+
+    public String getQuestionSnapshotJson() {
+        return questionSnapshotJson;
+    }
+
+    public String getGradingStatus() {
+        return gradingStatus;
+    }
+
+    public void deferGrading() {
+        this.gradingStatus = "DEFERRED";
+    }
+
+    public void queueGrading() {
+        this.gradingStatus = "QUEUED";
+        this.gradingLeaseUntil = null;
     }
 
     public Instant getAnsweredAt() {

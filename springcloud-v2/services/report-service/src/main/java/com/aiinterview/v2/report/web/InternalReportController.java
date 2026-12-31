@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 服务间接口：interview-service 在面试结束时触发，admin 读取统计。
@@ -24,6 +25,11 @@ public class InternalReportController {
 
     public InternalReportController(ReportService reportService) {
         this.reportService = reportService;
+    }
+
+    @GetMapping("/stats")
+    public ApiResponse<Map<String, Long>> stats() {
+        return ApiResponse.ok(reportService.stats());
     }
 
     @GetMapping("/{interviewId}")

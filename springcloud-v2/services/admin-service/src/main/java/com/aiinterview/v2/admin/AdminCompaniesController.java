@@ -30,19 +30,19 @@ public class AdminCompaniesController {
 
     @GetMapping
     public ApiResponse<JsonNode> list() {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.COMPANIES_READ);
         return careerAdminClient.globalCompanies();
     }
 
     @PostMapping
     public ApiResponse<JsonNode> create(@RequestBody JsonNode body) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.COMPANIES_WRITE);
         return careerAdminClient.createGlobalCompany(body);
     }
 
     @DeleteMapping("/{id}")
     public ApiResponse<Map<String, Object>> delete(@PathVariable String id) {
-        UserContext.requireAdmin();
+        UserContext.requirePermission(com.aiinterview.v2.common.security.AdminPermission.COMPANIES_WRITE);
         return careerAdminClient.deleteGlobalCompany(id);
     }
 }

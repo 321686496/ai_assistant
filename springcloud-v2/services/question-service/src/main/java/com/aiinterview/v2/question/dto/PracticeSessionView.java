@@ -12,17 +12,17 @@ import java.util.List;
  * （positionId/resumeId/requestId/count/types 等实际传入项，无溯源信息时为 null）。
  */
 public record PracticeSessionView(String id, String source, String status, JsonNode context,
-                                  Instant createdAt, Instant finishedAt, List<PracticeRecordView> records) {
+                                  Instant createdAt, Instant finishedAt, List<PracticeRecordView> records,
+                                  String gradingMode) {
 
     public static PracticeSessionView of(PracticeSession session, ObjectMapper mapper) {
-        return new PracticeSessionView(session.getId(), session.getSource().name(), session.getStatus().name(),
-                contextOf(session, mapper), session.getCreatedAt(), session.getFinishedAt(), null);
+        return of(session, null, mapper);
     }
 
     public static PracticeSessionView of(PracticeSession session, List<PracticeRecordView> records,
                                          ObjectMapper mapper) {
         return new PracticeSessionView(session.getId(), session.getSource().name(), session.getStatus().name(),
-                contextOf(session, mapper), session.getCreatedAt(), session.getFinishedAt(), records);
+                contextOf(session, mapper), session.getCreatedAt(), session.getFinishedAt(), records, session.getGradingMode().name());
     }
 
     private static JsonNode contextOf(PracticeSession session, ObjectMapper mapper) {
